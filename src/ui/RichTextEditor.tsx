@@ -23,10 +23,10 @@ export function RichTextEditor({ value, onChange, placeholder, minHeight = 150 }
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
   const text = useMemo(() => plainText(value), [value]);
-  return <View style={[styles.editor, { minHeight }]}><TextInput value={text} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={colors.muted} multiline textAlignVertical="top" style={styles.input} /></View>;
+  return <View style={[styles.editor, { minHeight }]}><TextInput value={text} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={colors.onSurfaceVariant} multiline textAlignVertical="top" style={styles.input} /></View>;
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  editor: { borderWidth: 1, borderColor: colors.line, borderRadius: 13, overflow: 'hidden', padding: 12, marginTop: 7, backgroundColor: colors.surface },
-  input: { minHeight: 65, padding: 0, fontSize: 13, lineHeight: 21, color: colors.ink },
+  editor: { borderWidth: 1, borderColor: colors.outline, borderRadius: 8, overflow: 'hidden', padding: 12, marginTop: 7, backgroundColor: colors.surface },
+  input: { minHeight: 65, padding: 0, fontSize: 15, lineHeight: 22, color: colors.onSurface },
 });

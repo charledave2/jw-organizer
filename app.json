@@ -10,7 +10,7 @@
       "image": "./assets/splash-blank.png",
       "imageWidth": 1,
       "resizeMode": "contain",
-      "backgroundColor": "#315E4B"
+      "backgroundColor": "#5B5891"
     },
     "scheme": "jworganizer",
     "plugins": [
@@ -22,7 +22,7 @@
           "image": "./assets/splash-blank.png",
           "imageWidth": 1,
           "resizeMode": "contain",
-          "backgroundColor": "#315E4B"
+          "backgroundColor": "#5B5891"
         }
       ],
       [

@@ -10,7 +10,7 @@ export async function configureReminderChannel() {
     name: 'Reminders',
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 250, 180, 250],
-    lightColor: '#315E4B',
+    lightColor: '#5B5891',
   });
 }
 
@@ -30,7 +30,7 @@ export async function scheduleReminderNotification(reminder: Reminder) {
       body: reminder.details || reminder.category,
       sound: 'default',
       data: { reminderId: reminder.id },
-      ...(Platform.OS === 'android' ? { channelId: REMINDER_CHANNEL_ID, color: '#315E4B' } : {}),
+      ...(Platform.OS === 'android' ? { channelId: REMINDER_CHANNEL_ID, color: '#5B5891' } : {}),
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: triggerDate, ...(Platform.OS === 'android' ? { channelId: REMINDER_CHANNEL_ID } : {}) },
   });

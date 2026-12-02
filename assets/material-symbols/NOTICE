@@ -1,0 +1,6 @@
+Material Symbols Rounded
+Source: https://github.com/google/material-design-icons/tree/master/variablefont
+Licensed under the Apache License, Version 2.0. See LICENSE in this directory.
+
+The bundled fonts are static instances derived from Google's variable font.
+They contain a subset of the original glyphs and use local family names.

@@ -56,11 +56,19 @@ export type Reminder = {
   created_at: string;
 };
 
-let database: SQLite.SQLiteDatabase | null = null;
+let databasePromise: Promise<SQLite.SQLiteDatabase> | undefined;
 
-export async function getDatabase() {
-  if (!database) {
-    database = await SQLite.openDatabaseAsync('jw-organizer.db');
+export function getDatabase() {
+  databasePromise ??= openDatabase().catch((error) => {
+    databasePromise = undefined;
+    throw error;
+  });
+  return databasePromise;
+}
+
+async function openDatabase() {
+  const database = await SQLite.openDatabaseAsync('jw-organizer.db');
+  try {
     await database.execAsync(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS service_sessions (
@@ -125,8 +133,11 @@ export async function getDatabase() {
       INSERT OR IGNORE INTO timer_state (id, started_at_ms, elapsed_seconds) VALUES (1, NULL, 0);
       INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES ('reminder_notifications_enabled', '1');
     `);
+    return database;
+  } catch (error) {
+    await database.closeAsync().catch(() => {});
+    throw error;
   }
-  return database;
 }
 
 export async function getReminders() {

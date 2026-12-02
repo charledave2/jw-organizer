@@ -1,7 +1,8 @@
 import { AppText as Text } from './AppText';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { AppState, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { MaterialSymbol } from './MaterialSymbol';
+import { LinearProgress } from './MaterialProgress';
 import Constants from 'expo-constants';
 import * as Application from 'expo-application';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -46,7 +47,7 @@ export function AppUpdateManager() {
   const [visible, setVisible] = useState(false);
   const [checking, setChecking] = useState(true);
   const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState<number>();
   const [message, setMessage] = useState('');
   const [downloadedUri, setDownloadedUri] = useState('');
   const backgrounded = useRef(false);
@@ -83,7 +84,7 @@ export function AppUpdateManager() {
     if (!update) return;
     if (downloadedUri) { await install(downloadedUri); return; }
     if (!FileSystem.cacheDirectory) { setMessage('A temporary download location is unavailable.'); return; }
-    setDownloading(true); setProgress(0); setMessage('Downloading update…');
+    setDownloading(true); setProgress(undefined); setMessage('Downloading update…');
     const destination = `${FileSystem.cacheDirectory}jw-organizer-${update.tag_name}.apk`;
     try {
       await FileSystem.deleteAsync(destination, { idempotent: true });
@@ -96,13 +97,13 @@ export function AppUpdateManager() {
   };
   const later = () => setVisible(false);
   return <Modal visible={visible} animationType="fade" transparent onRequestClose={later}><View style={styles.backdrop}><View style={styles.modal}>
-    <View style={styles.icon}><Ionicons name="cloud-download-outline" size={25} color={colors.green}/></View>
+    <View style={styles.icon}><MaterialSymbol name="cloud_download" size={25} color={colors.primary}/></View>
     <Text style={styles.title}>JW Organizer update</Text>
     <Text style={styles.version}>{update?.name || `Feature build ${update?.buildNumber ?? ''}`}</Text>
     {!!update?.body?.trim() && <Text style={styles.notes}>{update.body.trim()}</Text>}
-    <Text style={styles.message}>{checking ? 'Checking for updates…' : downloading ? `Downloading in the app… ${progress}%` : message}</Text>
-    {downloading ? <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progress}%` }]}/></View> : null}
-    <Pressable onPress={download} disabled={checking || downloading || !update} style={[styles.primary, (!update || checking || downloading) && styles.disabled]}>{checking || downloading ? <ActivityIndicator size="small" color={colors.surface}/> : <Ionicons name={downloadedUri ? 'download' : 'arrow-down-circle-outline'} size={18} color={colors.surface}/>}<Text style={styles.primaryText}>{downloading ? 'Downloading…' : downloadedUri ? 'Install update' : 'Update now'}</Text></Pressable>
+    <Text style={styles.message}>{checking ? 'Checking for updates…' : downloading ? (progress === undefined ? 'Downloading update…' : `Downloading update… ${progress}%`) : message}</Text>
+    {(checking || downloading) && <View style={styles.progress}><LinearProgress label={downloading ? "Update download" : "Checking for updates"} value={downloading ? progress : undefined} /></View>}
+    <Pressable onPress={download} disabled={checking || downloading || !update} style={[styles.primary, (!update || checking || downloading) && styles.disabled]}>{(!checking && !downloading) && <MaterialSymbol name={downloadedUri ? 'download' : 'download_for_offline'} size={18} color={colors.onPrimary}/>}<Text style={styles.primaryText}>{downloading ? 'Downloading…' : downloadedUri ? 'Install update' : 'Update now'}</Text></Pressable>
     <Pressable onPress={later} style={styles.later}><Text style={styles.laterText}>Later</Text></Pressable>
   </View></View></Modal>;
 }
@@ -111,7 +112,7 @@ export function AppUpdateCard() {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
   const build = getInstalledBuild();
-  return <View style={styles.card}><View style={styles.cardIcon}><Ionicons name="cloud-download-outline" size={19} color={colors.green}/></View><View style={{ flex: 1 }}><Text style={styles.cardTitle}>Automatic app updates</Text><Text style={styles.cardMessage}>New releases are checked when the app opens or returns to the foreground. Updates appear in a popup and download inside the app.</Text><Text style={styles.cardMeta}>Installed build: {build}</Text></View></View>;
+  return <View style={styles.card}><View style={styles.cardIcon}><MaterialSymbol name="cloud_download" size={19} color={colors.primary}/></View><View style={{ flex: 1 }}><Text style={styles.cardTitle}>Automatic app updates</Text><Text style={styles.cardMessage}>New releases are checked when the app opens or returns to the foreground. Updates appear in a popup and download inside the app.</Text><Text style={styles.cardMeta}>Installed build: {build}</Text></View></View>;
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({ backdrop:{flex:1,justifyContent:'center',padding:24,backgroundColor:'rgba(0,0,0,.48)'},modal:{padding:21,borderRadius:24,backgroundColor:colors.surface},icon:{width:49,height:49,borderRadius:17,alignItems:'center',justifyContent:'center',backgroundColor:colors.greenSoft,marginBottom:13},title:{fontSize:19,fontWeight:'700',color:colors.ink},version:{fontSize:12,fontWeight:'700',color:colors.green,marginTop:6},notes:{maxHeight:110,fontSize:11,lineHeight:16,color:colors.muted,marginTop:9},message:{fontSize:11,lineHeight:16,color:colors.muted,marginTop:11},progressTrack:{height:5,overflow:'hidden',borderRadius:3,backgroundColor:colors.line,marginTop:10},progressFill:{height:'100%',backgroundColor:colors.green},primary:{minHeight:47,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8,marginTop:15,borderRadius:15,backgroundColor:colors.green},disabled:{opacity:.65},primaryText:{fontSize:13,fontWeight:'700',color:colors.surface},later:{minHeight:42,alignItems:'center',justifyContent:'center',marginTop:4},laterText:{fontSize:12,fontWeight:'700',color:colors.muted},card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,flexDirection:'row',alignItems:'flex-start',gap:11},cardIcon:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.greenSoft},cardTitle:{fontSize:13,fontWeight:'700',color:colors.ink},cardMessage:{fontSize:11,lineHeight:16,color:colors.muted,marginTop:5},cardMeta:{fontSize:10,color:colors.muted,marginTop:7} });
+const createStyles = (colors: ThemeColors) => StyleSheet.create({ backdrop:{flex:1,justifyContent:'center',padding:24,backgroundColor:colors.scrim},modal:{padding:21,borderRadius:24,backgroundColor:colors.surface},icon:{width:49,height:49,borderRadius:17,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer,marginBottom:13},title:{fontSize:19,fontWeight:'700',color:colors.onSurface},version:{fontSize:12,fontWeight:'700',color:colors.primary,marginTop:6},notes:{maxHeight:110,fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:9},message:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:11},progress:{marginTop:12,marginBottom:4},primary:{minHeight:47,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8,marginTop:15,borderRadius:15,backgroundColor:colors.primary},disabled:{opacity:.65},primaryText:{fontSize:13,fontWeight:'700',color:colors.surface},later:{minHeight:42,alignItems:'center',justifyContent:'center',marginTop:4},laterText:{fontSize:12,fontWeight:'700',color:colors.onSurfaceVariant},card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface,flexDirection:'row',alignItems:'flex-start',gap:11},cardIcon:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},cardTitle:{fontSize:13,fontWeight:'700',color:colors.onSurface},cardMessage:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:5},cardMeta:{fontSize:10,color:colors.onSurfaceVariant,marginTop:7} });

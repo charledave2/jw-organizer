@@ -7,7 +7,8 @@ type TrackerValue = {
   sessions: ServiceSession[];
   elapsedSeconds: number;
   isRunning: boolean;
-  ready: boolean;
+  loadStatus: 'loading' | 'ready' | 'error';
+  retryLoad: () => void;
   start: () => Promise<void>;
   pause: () => Promise<void>;
   finish: (counts: SessionCounts) => Promise<void>;
@@ -22,7 +23,12 @@ export function TrackerProvider({ children }: React.PropsWithChildren) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [baseElapsed, setBaseElapsed] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
-  const [ready, setReady] = useState(false);
+  const [loadStatus, setLoadStatus] = useState<TrackerValue['loadStatus']>('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = useCallback(() => {
+    setLoadStatus('loading');
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
 
   const refreshSessions = useCallback(async () => setSessions(await getSessions()), []);
   const clearSessions = useCallback(async () => {
@@ -40,10 +46,14 @@ export function TrackerProvider({ children }: React.PropsWithChildren) {
       const storedElapsed = timer?.elapsed_seconds ?? 0;
       setBaseElapsed(storedElapsed);
       setElapsedSeconds(storedElapsed + (nextStart ? Math.floor((Date.now() - nextStart) / 1000) : 0));
-      setReady(true);
-    }).catch((error) => console.warn('Could not open local organizer data', error));
+      setLoadStatus('ready');
+    }).catch((error) => {
+      if (!alive) return;
+      console.warn('Could not open local organizer data', error);
+      setLoadStatus('error');
+    });
     return () => { alive = false; };
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     if (!startedAt) return;
@@ -97,7 +107,7 @@ export function TrackerProvider({ children }: React.PropsWithChildren) {
     await updateTimerState(null, 0);
   }, [elapsedSeconds, startedAt]);
 
-  const value = useMemo(() => ({ sessions, elapsedSeconds, isRunning: startedAt !== null, ready, start, pause, finish, refreshSessions, clearSessions }), [sessions, elapsedSeconds, startedAt, ready, start, pause, finish, refreshSessions, clearSessions]);
+  const value = useMemo(() => ({ sessions, elapsedSeconds, isRunning: startedAt !== null, loadStatus, retryLoad, start, pause, finish, refreshSessions, clearSessions }), [sessions, elapsedSeconds, startedAt, loadStatus, retryLoad, start, pause, finish, refreshSessions, clearSessions]);
   return <TrackerContext.Provider value={value}>{children}</TrackerContext.Provider>;
 }
 
