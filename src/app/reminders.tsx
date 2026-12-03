@@ -1,13 +1,17 @@
 import { AppText as Text, AppTextInput as TextInput } from '../ui/AppText';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MaterialIconButton, MaterialOverlay } from '../ui/MaterialOverlay';
+import { MaterialActionPage } from '../ui/MaterialActionPage';
+import { MaterialButton } from '../ui/MaterialButton';
+import { SecondaryBackButton } from '../ui/SecondaryBackButton';
 import { MaterialSymbol } from '../ui/MaterialSymbol';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getAppSetting, getReminders, Reminder, removeReminder, saveReminder, setReminderCompleted, setReminderNotificationId } from '../data/database';
 import { cancelReminderNotification, requestReminderPermission, scheduleReminderNotification } from '../data/notifications';
 import { FilterRow, SearchInput } from '../ui/SearchFilters';
-import { DateField, TimeField } from '../ui/DateTimeFields';
-import { materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
+import { DateField, DateTimeFieldRow, TimeField } from '../ui/DateTimeFields';
+import { materialType, materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
 import { plainText, RichTextEditor, RichTextPreview } from '../ui/RichTextEditor';
 
 type Category = Reminder['category'];
@@ -87,8 +91,8 @@ export default function RemindersScreen() {
   const remove = async (item: Reminder) => { await cancelReminderNotification(item.notification_id); await removeReminder(item.id); await refresh(); };
 
   return <SafeAreaView style={styles.safe} edges={['top']}>
-    <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':'height'}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      <View style={styles.header}><View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.heading}>Reminders</Text><Text style={styles.subtitle}>Local alerts for important tasks.</Text></View><Pressable accessibilityLabel="Add reminder" onPress={openNew} style={styles.addButton}><MaterialSymbol name="add" size={22} color={colors.onPrimaryContainer} /></Pressable></View>
+    <MaterialActionPage actionLabel="Add reminder" onAction={openNew} contentStyle={styles.content}>
+      <View style={styles.header}><SecondaryBackButton /><View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.heading}>Reminders</Text><Text style={styles.subtitle}>Local alerts for important tasks.</Text></View></View>
       <SearchInput value={query} onChangeText={setQuery} placeholder="Search reminders" />
       <FilterRow options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'overdue', label: 'Overdue' }, { value: 'completed', label: 'Completed' }, { value: 'all', label: 'All' }]} value={filter} onChange={setFilter} />
       {feedback ? <Pressable onPress={() => setFeedback('')} style={styles.notice}><MaterialSymbol name="check_circle" size={17} color={colors.primary} /><Text style={styles.noticeText}>{feedback}</Text><MaterialSymbol name="close" size={16} color={colors.onSurfaceVariant} /></Pressable> : null}
@@ -97,69 +101,80 @@ export default function RemindersScreen() {
       {filtered.length ? filtered.map((item) => {
         const overdue = !item.completed && dateTime(item).getTime() < Date.now();
         return <View key={item.id} style={styles.card}>
-          <Pressable accessibilityLabel={item.completed ? 'Mark as upcoming' : 'Mark as completed'} onPress={() => toggleCompleted(item)} style={[styles.check, Boolean(item.completed) && styles.checked]}><MaterialSymbol name={item.completed ? 'check' : 'radio_button_unchecked'} size={19} color={item.completed ? colors.onPrimary : colors.primary} /></Pressable>
+          <Pressable accessibilityRole="checkbox" aria-checked={Boolean(item.completed)} accessibilityLabel={item.completed ? 'Mark as upcoming' : 'Mark as completed'} onPress={() => toggleCompleted(item)} style={[styles.check, Boolean(item.completed) && styles.checked]}><MaterialSymbol name={item.completed ? 'check' : 'radio_button_unchecked'} size={19} color={item.completed ? colors.onPrimary : colors.primary} /></Pressable>
           <Pressable onPress={() => openEdit(item)} style={styles.cardBody}><Text style={[styles.cardTitle, item.completed ? styles.strike : null]}>{item.title}</Text><Text style={[styles.date, overdue && styles.overdue]}>{dateLabel(item)}</Text><Text style={styles.meta}>{item.category}{item.notification_id ? ' · Alert scheduled' : ' · No alert'}</Text>{item.details ? <RichTextPreview value={item.details} style={styles.details} numberOfLines={2}/> : null}</Pressable>
-          <View style={styles.actions}><Pressable accessibilityLabel="Edit reminder" onPress={() => openEdit(item)} style={styles.iconButton}><MaterialSymbol name="edit" size={18} color={colors.onSurfaceVariant} /></Pressable><Pressable accessibilityLabel="Delete reminder" onPress={() => remove(item)} style={styles.iconButton}><MaterialSymbol name="delete" size={17} color={colors.onSurfaceVariant} /></Pressable></View>
+          <View style={styles.actions}><MaterialIconButton label="Edit reminder" icon="edit" onPress={() => openEdit(item)} /><MaterialIconButton label="Delete reminder" icon="delete" onPress={() => remove(item)} /></View>
         </View>;
-      }) : <View style={styles.empty}><View style={styles.emptyIcon}><MaterialSymbol name="notifications" size={23} color={colors.primary} /></View><Text style={styles.emptyTitle}>{query ? 'No matches' : 'No reminders yet'}</Text><Text style={styles.meta}>{query ? 'Try another search or filter.' : 'Tap + to create your first reminder.'}</Text></View>}
-      <Text style={styles.privacy}><MaterialSymbol name="lock" size={12} color={colors.onSurfaceVariant} />  Saved only on your device</Text>
-    </ScrollView></KeyboardAvoidingView>
+      }) : <View style={styles.empty}><Text style={styles.emptyTitle}>{query ? 'No matches' : 'No reminders yet'}</Text><Text style={styles.meta}>{query ? 'Try another search or filter.' : 'Tap Add reminder to get started.'}</Text></View>}
+    </MaterialActionPage>
 
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={() => setVisible(false)}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={styles.backdrop}><View style={styles.sheet}><View style={styles.handle} /><View style={styles.sheetHeader}><View><Text style={styles.sheetTitle}>{editing ? 'Edit reminder' : 'New reminder'}</Text><Text style={styles.sheetSubtitle}>This will be saved in the app and available offline.</Text></View><Pressable onPress={() => setVisible(false)}><MaterialSymbol name="close" size={23} color={colors.onSurface} /></Pressable></View><ScrollView keyboardShouldPersistTaps="handled">
-      <Text style={styles.label}>Uri</Text><View style={styles.pills}>{categories.map((category) => <Pressable key={category} onPress={() => setForm({ ...form, category })} style={[styles.pill, form.category === category && styles.pillActive]}><Text style={[styles.pillText, form.category === category && styles.pillTextActive]}>{category}</Text></Pressable>)}</View>
-      <Text style={styles.label}>Title</Text><TextInput placeholder="Example: Visit Maria" placeholderTextColor={colors.onSurfaceVariant} value={form.title} onChangeText={(title) => setForm({ ...form, title })} style={styles.input} />
-      <View style={styles.split}><DateField label="Date" value={form.reminder_date} onChange={(reminder_date) => setForm({ ...form, reminder_date })} /><TimeField label="Time" value={form.reminder_time} onChange={(reminder_time) => setForm({ ...form, reminder_time })} /></View>
-      <RichTextEditor value={form.details} onChange={(details) => setForm({ ...form, details })} placeholder="Place, topic, or additional details" minHeight={100}/>
-      {error ? <Text style={styles.error}>{error}</Text> : null}<Pressable onPress={save} style={styles.save}><Text style={styles.saveText}>Save reminder</Text></Pressable>
-    </ScrollView></View></View></KeyboardAvoidingView></Modal>
+    <MaterialOverlay
+      visible={visible}
+      onClose={() => setVisible(false)}
+      title={editing ? 'Edit reminder' : 'New reminder'}
+      actions={<MaterialButton label="Save reminder" onPress={save} />}>
+      <Text style={styles.label}>Category</Text>
+      <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Reminder category">
+        {categories.map((category) => {
+          const selected = form.category === category;
+          return <Pressable key={category} accessibilityRole="radio" aria-checked={selected}
+            onPress={() => setForm({ ...form, category })} style={[styles.pill, selected && styles.pillActive]}>
+            {selected && <MaterialSymbol name="check" size={16} color={colors.onSecondaryContainer} />}
+            <Text style={[styles.pillText, selected && styles.pillTextActive]}>{category}</Text>
+          </Pressable>;
+        })}
+      </View>
+      <Text style={styles.label}>Title</Text><TextInput accessibilityLabel="Title" placeholder="Example: Visit Maria" placeholderTextColor={colors.onSurfaceVariant} value={form.title} onChangeText={(title) => setForm({ ...form, title })} style={styles.input} />
+      <DateTimeFieldRow
+        date={<DateField compact label="Date" value={form.reminder_date} onChange={(reminder_date) => setForm({ ...form, reminder_date })} />}
+        time={<TimeField compact label="Time" value={form.reminder_time} onChange={(reminder_time) => setForm({ ...form, reminder_time })} />}
+      />
+      <RichTextEditor value={form.details} onChange={(details) => setForm({ ...form, details })} placeholder="Place, topic, or additional details" minHeight={92}/>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+    </MaterialOverlay>
   </SafeAreaView>;
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safe:{flex:1,backgroundColor:colors.background},
   content: materialStyles.page,
-  header:{minHeight:65,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  header: materialStyles.pageHeader,
   heading: { ...materialStyles.headline, color: colors.onSurface },
   subtitle: { ...materialStyles.body, color: colors.onSurfaceVariant, marginTop: 4 },
-  addButton: { ...materialStyles.floatingButton, backgroundColor: colors.primaryContainer },
-  summary:{marginTop:15,padding:14,flexDirection:'row',alignItems:'center',gap:11,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  summary:{marginTop:13,padding:12,flexDirection:'row',alignItems:'center',gap:11,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
   summaryIcon:{width:39,height:39,borderRadius:13,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
   summaryNumber:{fontSize:18,fontWeight:'700',color:colors.onSurface},
-  meta:{fontSize:10,color:colors.onSurfaceVariant,marginTop:3},
+  meta:{ ...materialType.bodySmall, color:colors.onSurfaceVariant,marginTop:3 },
   section:{fontSize:15,fontWeight:'700',color:colors.onSurface,marginTop:23,marginBottom:10},
   notice:{flexDirection:'row',alignItems:'center',gap:7,padding:11,marginTop:10,borderRadius:13,backgroundColor:colors.secondaryContainer},
   noticeText:{flex:1,fontSize:11,color:colors.onSecondaryContainer,lineHeight:16},
-  card:{flexDirection:'row',alignItems:'center',gap:10,padding:12,marginBottom:8,borderRadius:16,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
-  check:{width:34,height:34,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},
+  card:{flexDirection:'row',alignItems:'center',gap:8,padding:10,marginBottom:8,borderRadius:16,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  check:{width:48,height:48,borderRadius:24,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},
   checked:{backgroundColor:colors.primary},
   cardBody:{flex:1},
-  cardTitle:{fontSize:14,fontWeight:'700',color:colors.onSurface},
+  cardTitle:{ ...materialType.titleMedium, color:colors.onSurface },
   strike:{textDecorationLine:'line-through',color:colors.onSurfaceVariant},
   date:{fontSize:11,fontWeight:'700',color:colors.primary,marginTop:5},
   overdue:{color:colors.error},
   details:{fontSize:11,color:colors.onSurfaceVariant,marginTop:6,lineHeight:16},
   actions:{gap:4},
-  iconButton:{padding:5},
-  empty:{marginTop:3,padding:26,alignItems:'center',gap:7,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
-  emptyIcon:{width:42,height:42,borderRadius:15,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
-  emptyTitle:{fontSize:14,fontWeight:'700',color:colors.onSurface},
-  privacy:{fontSize:11,color:colors.onSurfaceVariant,alignSelf:'center',marginTop:19},
-  backdrop:{flex:1,justifyContent:'flex-end',backgroundColor: colors.scrim},
-  sheet: { ...materialStyles.sheet, maxHeight:'92%',paddingHorizontal:22,paddingTop:10,paddingBottom:28,backgroundColor: colors.surfaceContainerLow },
-  handle:{width:36,height:4,borderRadius:2,backgroundColor:colors.outlineVariant,alignSelf:'center',marginBottom:18},
-  sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,marginBottom:7},
-  sheetTitle:{fontSize:20,fontWeight:'700',color:colors.onSurface},
-  sheetSubtitle:{fontSize:11,color:colors.onSurfaceVariant,marginTop:4},
-  label:{fontSize:12,fontWeight:'600',color:colors.onSurface,marginTop:12,marginBottom:6},
+  empty:{marginTop:3,padding:21,alignItems:'center',gap:7,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  emptyTitle:{ ...materialType.titleMedium, color:colors.onSurface },
+
+
+
+
+
+
+  label: { ...materialStyles.fieldLabel, color: colors.onSurface },
   pills:{flexDirection:'row',flexWrap:'wrap',gap:7},
-  pill:{paddingVertical:8,paddingHorizontal:10,borderRadius: 8,backgroundColor:colors.background},
+  pill:{minHeight:48,minWidth:48,flexDirection:'row',alignItems:'center',gap:5,paddingVertical:8,paddingHorizontal:10,borderRadius: 8,backgroundColor:colors.background},
   pillActive:{backgroundColor:colors.secondaryContainer},
-  pillText:{fontSize:11,color:colors.onSurfaceVariant,fontWeight:'600'},
+  pillText:{ ...materialType.labelLarge, color:colors.onSurfaceVariant },
   pillTextActive:{color:colors.onSecondaryContainer},
   input: { ...materialStyles.outlinedField, borderColor: colors.outline, color: colors.onSurface, backgroundColor: colors.surface },
-  split:{flexDirection:'row',gap:9},
   multiline:{height:70,textAlignVertical:'top',paddingTop:11},
   error:{color:colors.error,fontSize:12,marginTop:8},
-  save: { ...materialStyles.filledButton, backgroundColor: colors.primary, marginTop: 18 },
-  saveText:{color:colors.onPrimary,fontWeight:'700',fontSize:14},
+
+
 });

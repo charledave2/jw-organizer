@@ -179,6 +179,7 @@ export async function getAppSetting(key: string, defaultValue = '') {
   return row?.setting_value ?? defaultValue;
 }
 
+export const lastBackupExportKey = 'last_backup_export';
 const backupTables = ['service_sessions', 'timer_state', 'plan_items', 'ministry_records', 'organizer_notes', 'reminders', 'app_settings'] as const;
 const backupColumns: Record<(typeof backupTables)[number], string[]> = {
   service_sessions: ['id','service_date','started_at','duration_seconds','placements','videos','return_visits','bible_studies'],
@@ -193,7 +194,11 @@ const backupColumns: Record<(typeof backupTables)[number], string[]> = {
 export async function createLocalBackup() {
   const db = await getDatabase();
   const tables: Record<string, unknown[]> = {};
-  for (const table of backupTables) tables[table] = await db.getAllAsync(`SELECT * FROM ${table}`);
+  for (const table of backupTables) {
+    tables[table] = table === 'app_settings'
+      ? await db.getAllAsync('SELECT * FROM app_settings WHERE setting_key != ?', lastBackupExportKey)
+      : await db.getAllAsync(`SELECT * FROM ${table}`);
+  }
   return { format: 'jw-organizer-backup', version: 1, createdAt: new Date().toISOString(), tables };
 }
 
@@ -205,11 +210,13 @@ export async function restoreLocalBackup(value: unknown) {
     for (const table of backupTables) {
       const rows = backup.tables?.[table];
       if (!Array.isArray(rows)) throw new Error(`Missing backup data: ${table}`);
-      await db.runAsync(`DELETE FROM ${table}`);
+      if (table === 'app_settings') await db.runAsync('DELETE FROM app_settings WHERE setting_key != ?', lastBackupExportKey);
+      else await db.runAsync(`DELETE FROM ${table}`);
       const columns = backupColumns[table];
       for (const raw of rows) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('The backup file contains an invalid record.');
         const row = raw as Record<string, unknown>;
+        if (table === 'app_settings' && row.setting_key === lastBackupExportKey) continue;
         const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
         if (present.length !== columns.length) throw new Error(`Missing field in ${table}.`);
         const placeholders = present.map(() => '?').join(', ');

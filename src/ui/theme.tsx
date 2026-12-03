@@ -1,83 +1,74 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { StyleSheet } from 'react-native';
+import { Appearance, Platform, StyleSheet, useColorScheme } from 'react-native';
+import { materialPalettes, PaletteId, ThemeColors } from './materialPalettes';
 import { getAppSetting, setAppSetting } from '../data/database';
 
 export type ThemeMode = 'light' | 'dark';
+type ThemePreference = ThemeMode | 'system';
 
-// Material Color Utilities Tonal Spot scheme seeded with the organizer's indigo.
-const lightColors = {
-  background: '#FCF8FF',
-  surface: '#FCF8FF',
-  surfaceContainerLowest: '#FFFFFF',
-  surfaceContainerLow: '#F6F2FA',
-  surfaceContainer: '#F0ECF4',
-  surfaceContainerHigh: '#EBE7EF',
-  surfaceContainerHighest: '#E5E1E9',
-  onSurface: '#1C1B21',
-  onSurfaceVariant: '#47464F',
-  outline: '#787680',
-  outlineVariant: '#C8C5D0',
-  primary: '#5B5891',
-  onPrimary: '#FFFFFF',
-  primaryContainer: '#E3DFFF',
-  onPrimaryContainer: '#434078',
-  secondary: '#5E5C71',
-  secondaryContainer: '#E3E0F9',
-  onSecondaryContainer: '#464559',
-  tertiary: '#7A5367',
-  tertiaryContainer: '#FFD8E9',
-  onTertiaryContainer: '#603B4F',
-  error: '#BA1A1A',
-  onError: '#FFFFFF',
-  errorContainer: '#FFDAD6',
-  onErrorContainer: '#93000A',
-  scrim: 'rgba(0, 0, 0, 0.32)',
+export type { ThemeColors } from './materialPalettes';
+
+type ThemeValue = {
+  colors: ThemeColors;
+  mode: ThemeMode;
+  preference: ThemePreference;
+  palette: PaletteId;
+  setMode: (mode: ThemePreference) => Promise<void>;
+  setPalette: (palette: PaletteId) => Promise<void>;
+  reloadPreferences: () => Promise<void>;
 };
+const defaultPalette = materialPalettes[0];
+async function readPreferences() {
+  const [storedMode, storedPalette] = await Promise.all([
+    getAppSetting('theme_mode', 'light'),
+    getAppSetting('theme_palette', defaultPalette.id),
+  ]);
+  const preference: ThemePreference = storedMode === 'system' || storedMode === 'dark' ? storedMode : 'light';
+  return { preference, palette: materialPalettes.find(({ id }) => id === storedPalette)?.id ?? defaultPalette.id };
+}
 
-export type ThemeColors = typeof lightColors;
-
-const darkColors: ThemeColors = {
-  background: '#131318',
-  surface: '#131318',
-  surfaceContainerLowest: '#0E0E13',
-  surfaceContainerLow: '#1C1B21',
-  surfaceContainer: '#201F25',
-  surfaceContainerHigh: '#2A292F',
-  surfaceContainerHighest: '#35343A',
-  onSurface: '#E5E1E9',
-  onSurfaceVariant: '#C8C5D0',
-  outline: '#928F99',
-  outlineVariant: '#47464F',
-  primary: '#C4C0FF',
-  onPrimary: '#2C2960',
-  primaryContainer: '#434078',
-  onPrimaryContainer: '#E3DFFF',
-  secondary: '#C7C4DC',
-  secondaryContainer: '#464559',
-  onSecondaryContainer: '#E3E0F9',
-  tertiary: '#EAB9D1',
-  tertiaryContainer: '#603B4F',
-  onTertiaryContainer: '#FFD8E9',
-  error: '#FFB4AB',
-  onError: '#690005',
-  errorContainer: '#93000A',
-  onErrorContainer: '#FFDAD6',
-  scrim: 'rgba(0, 0, 0, 0.32)',
-};
-
-type ThemeValue = { colors: ThemeColors; mode: ThemeMode; setMode: (mode: ThemeMode) => Promise<void> };
-const ThemeContext = createContext<ThemeValue>({ colors: lightColors, mode: 'light', setMode: async () => {} });
+const ThemeContext = createContext<ThemeValue>({
+  colors: defaultPalette.light,
+  mode: 'light',
+  preference: 'light',
+  palette: defaultPalette.id,
+  setMode: async () => {},
+  setPalette: async () => {},
+  reloadPreferences: async () => {},
+});
 
 export function AppThemeProvider({ children }: React.PropsWithChildren) {
-  const [mode, setModeState] = useState<ThemeMode>('light');
+  const [preference, setPreference] = useState<ThemePreference>('light');
+  const [palette, setPaletteState] = useState<PaletteId>(defaultPalette.id);
+  const systemScheme = useColorScheme();
+  const mode = preference === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : preference;
+  const applyPreferences = useCallback(({ preference, palette }: Awaited<ReturnType<typeof readPreferences>>) => {
+    setPreference(preference);
+    setPaletteState(palette);
+  }, []);
   useEffect(() => {
-    getAppSetting('theme_mode', 'light').then((value) => setModeState(value === 'dark' ? 'dark' : 'light')).catch(() => {});
-  }, []);
-  const setMode = useCallback(async (next: ThemeMode) => {
+    let active = true;
+    readPreferences().then((settings) => {
+      if (active) applyPreferences(settings);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [applyPreferences]);
+  const reloadPreferences = useCallback(async () => applyPreferences(await readPreferences()), [applyPreferences]);
+  const setMode = useCallback(async (next: ThemePreference) => {
     await setAppSetting('theme_mode', next);
-    setModeState(next);
+    setPreference(next);
   }, []);
-  const value = useMemo(() => ({ colors: mode === 'dark' ? darkColors : lightColors, mode, setMode }), [mode, setMode]);
+  const setPalette = useCallback(async (next: PaletteId) => {
+    await setAppSetting('theme_palette', next);
+    setPaletteState(next);
+  }, []);
+  useEffect(() => {
+    if (Platform.OS === 'android') Appearance.setColorScheme(preference === 'system' ? 'auto' : preference);
+  }, [preference]);
+  const value = useMemo(() => {
+    const scheme = materialPalettes.find(({ id }) => id === palette) ?? defaultPalette;
+    return { colors: scheme[mode], mode, preference, palette, setMode, setPalette, reloadPreferences };
+  }, [mode, preference, palette, setMode, setPalette, reloadPreferences]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
@@ -85,19 +76,37 @@ export function useAppTheme() { return useContext(ThemeContext); }
 
 export const spacing = { xs: 6, sm: 10, md: 16, lg: 22, xl: 30 };
 
+export const pageMaxWidth = 880;
+
+export const materialType = StyleSheet.create({
+  headlineLarge: { fontSize: 32, lineHeight: 40, fontWeight: '400' },
+  headlineSmall: { fontSize: 24, lineHeight: 32, fontWeight: '400' },
+  titleLarge: { fontSize: 22, lineHeight: 28, fontWeight: '400' },
+  titleMedium: { fontSize: 16, lineHeight: 24, fontWeight: '500', letterSpacing: 0.15 },
+  titleSmall: { fontSize: 14, lineHeight: 20, fontWeight: '500', letterSpacing: 0.1 },
+  bodyLarge: { fontSize: 16, lineHeight: 24, fontWeight: '400', letterSpacing: 0.5 },
+  bodyMedium: { fontSize: 14, lineHeight: 20, fontWeight: '400', letterSpacing: 0.25 },
+  bodySmall: { fontSize: 12, lineHeight: 16, fontWeight: '400', letterSpacing: 0.4 },
+  labelLarge: { fontSize: 14, lineHeight: 20, fontWeight: '500', letterSpacing: 0.1 },
+  labelMedium: { fontSize: 12, lineHeight: 16, fontWeight: '500', letterSpacing: 0.5 },
+});
+
 export const materialStyles = StyleSheet.create({
   page: {
     width: '100%',
-    maxWidth: 880,
+    maxWidth: pageMaxWidth,
     alignSelf: 'center',
     paddingHorizontal: spacing.lg,
     paddingTop: 20,
     paddingBottom: 32,
   },
-  headline: { fontSize: 34, lineHeight: 42, fontWeight: '500', letterSpacing: -0.7 },
-  body: { fontSize: 14, lineHeight: 20, letterSpacing: 0.1 },
-  filledButton: { minHeight: 44, paddingHorizontal: 18, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  floatingButton: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  outlinedField: { minHeight: 50, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, fontSize: 15 },
-  sheet: { width: '100%', maxWidth: 580, alignSelf: 'center', borderTopLeftRadius: 28, borderTopRightRadius: 28 },
+  pageHeader: { minHeight: 65, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headline: materialType.headlineLarge,
+  body: materialType.bodyMedium,
+  filledButton: { minHeight: 48, paddingHorizontal: 18, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  fieldLabel: { ...materialType.labelMedium, marginTop: 12, marginBottom: 6 },
+  outlinedField: {
+    minHeight: 52, minWidth: 0, paddingHorizontal: 12, paddingVertical: 0,
+    borderRadius: 8, borderWidth: 1, fontSize: materialType.bodyLarge.fontSize,
+  },
 });

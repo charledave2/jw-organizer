@@ -1,9 +1,10 @@
 import type { BottomTabBarProps } from 'expo-router/tabs';
 import { useEffect, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, { Rect } from 'react-native-svg';
 import { AppText as Text } from './AppText';
 import { MaterialSymbol, SymbolName } from './MaterialSymbol';
-import { useAppTheme } from './theme';
+import { materialType, useAppTheme } from './theme';
 
 const railWidth = 88;
 const drawerWidth = 256;
@@ -45,11 +46,14 @@ export function OrganizerNavigation({ state, emitter, navigateToTab, insets, lay
   const drawer = layout === 'drawer';
   const rail = layout === 'rail';
   const currentRoute = state.routes[state.index]?.name;
+  const secondary = secondaryDestinations.some((entry) => entry.name === currentRoute);
   const renderDestination = ({ name, label, icon }: Destination) => {
     const route = state.routes.find((entry) => entry.name === name);
     if (!route) return null;
     const selected = currentRoute === name;
-    const active = selected || (name === 'more' && secondaryDestinations.some((entry) => entry.name === currentRoute));
+    const active = selected ||
+      (rail && name === 'more' && secondary) ||
+      (layout === 'bar' && name === 'index' && (secondary || currentRoute === 'more'));
     const iconColor = active ? colors.onSecondaryContainer : colors.onSurfaceVariant;
     const labelColor = active ? drawer ? colors.onSecondaryContainer : colors.onSurface : colors.onSurfaceVariant;
     return (
@@ -63,23 +67,30 @@ export function OrganizerNavigation({ state, emitter, navigateToTab, insets, lay
           if (!selected && !event.defaultPrevented) navigateToTab(route.key);
         }}
         onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
-        style={({ pressed, focused }: { pressed: boolean; focused?: boolean }) => [
+        style={[
           drawer ? styles.drawerItem : styles.stackedItem,
           !drawer && !rail && styles.barItem,
-          { backgroundColor: drawer && active ? colors.secondaryContainer : 'transparent' },
-          pressed && { backgroundColor: colors.surfaceContainerHigh },
-          focused && { borderColor: colors.primary },
         ]}>
-        <View style={[
-          !drawer && (rail ? styles.railIndicator : styles.barIndicator),
-          !drawer && active && { backgroundColor: colors.secondaryContainer },
-        ]}>
-          <MaterialSymbol name={icon} color={iconColor} filled={active} />
-        </View>
-        <Text numberOfLines={1} style={[
-          drawer ? styles.drawerLabel : styles.stackedLabel,
-          { color: labelColor },
-        ]}>{label}</Text>
+        {({ pressed, focused }: { pressed: boolean; focused?: boolean }) => {
+          const indicator = (
+            <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+              {active && <Rect width="100%" height="100%" rx={drawer ? 28 : 16} fill={colors.secondaryContainer} />}
+              {(pressed || focused) && <Rect width="100%" height="100%" rx={drawer ? 28 : 16}
+                fill={iconColor} opacity={pressed ? 0.16 : 0.12} />}
+            </Svg>
+          );
+          return <>
+            {drawer ? indicator : null}
+            <View style={!drawer && (rail ? styles.railIndicator : styles.barIndicator)}>
+              {!drawer && indicator}
+              <MaterialSymbol name={icon} color={iconColor} filled={active} />
+            </View>
+            <Text numberOfLines={1} style={[
+              drawer ? styles.drawerLabel : styles.stackedLabel,
+              { color: labelColor },
+            ]}>{label}</Text>
+          </>;
+        }}
       </Pressable>
     );
   };
@@ -89,9 +100,7 @@ export function OrganizerNavigation({ state, emitter, navigateToTab, insets, lay
       <View style={[styles.drawer, { backgroundColor: colors.surfaceContainerLow, borderColor: colors.outlineVariant, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <ScrollView contentContainerStyle={styles.drawerContent}>
           <View style={styles.brand}>
-            <View style={[styles.mark, { backgroundColor: colors.primaryContainer }]}>
-              <MaterialSymbol name="menu_book" color={colors.onPrimaryContainer} />
-            </View>
+            <Image source={require('../../assets/favicon.png')} style={styles.mark} resizeMode="contain" />
             <Text style={[styles.brandText, { color: colors.onSurface }]}>JW Organizer</Text>
           </View>
           <View style={styles.menu}>{homeDestinations.map(renderDestination)}</View>
@@ -130,20 +139,20 @@ const styles = StyleSheet.create({
   drawer: { width: drawerWidth, borderEndWidth: 1 },
   drawerContent: { paddingHorizontal: 12, paddingTop: 24, paddingBottom: 16 },
   brand: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 12, marginBottom: 24 },
-  mark: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  brandText: { fontSize: 19, fontWeight: '600', letterSpacing: -0.25 },
+  mark: { width: 44, height: 44 },
+  brandText: { ...materialType.titleLarge },
   menu: { gap: 2 },
   divider: { height: 1, marginHorizontal: 16, marginVertical: 12 },
-  drawerItem: { minHeight: 52, borderRadius: 28, borderWidth: 2, borderColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
-  drawerLabel: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  drawerItem: { minHeight: 52, borderRadius: 28, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
+  drawerLabel: { ...materialType.labelLarge, flexShrink: 1 },
   drawerFooter: { minHeight: 56, paddingHorizontal: 24, borderTopWidth: 1, gap: 8, flexDirection: 'row', alignItems: 'center' },
-  footerText: { fontSize: 12 },
+  footerText: { ...materialType.bodySmall },
   rail: { width: railWidth },
   railContent: { paddingHorizontal: 6, paddingVertical: 16, gap: 8 },
   bar: { flexDirection: 'row', paddingTop: 12, paddingHorizontal: 4 },
   barItem: { flex: 1, minWidth: 0 },
-  stackedItem: { minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
+  stackedItem: { minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16 },
   barIndicator: { width: '94%', maxWidth: 64, height: 32, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
   railIndicator: { width: 56, height: 32, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
-  stackedLabel: { fontSize: 12, fontWeight: '600', lineHeight: 16 },
+  stackedLabel: { ...materialType.labelMedium },
 });

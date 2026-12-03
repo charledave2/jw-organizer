@@ -1,6 +1,8 @@
 import { AppText as Text } from './AppText';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { AppState, Platform, StyleSheet, View } from 'react-native';
+import { MaterialOverlay } from './MaterialOverlay';
+import { MaterialButton } from './MaterialButton';
 import { MaterialSymbol } from './MaterialSymbol';
 import { LinearProgress } from './MaterialProgress';
 import Constants from 'expo-constants';
@@ -10,6 +12,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { ThemeColors, useAppTheme } from './theme';
 
 const releasesApi = 'https://api.github.com/repos/charledave2/jw-organizer/releases?per_page=100';
+const workspaceTestBuild = Constants.expoConfig?.extra?.workspaceTestBuild === true;
 const packageName = 'com.charledave.jworganizer';
 type Release = { tag_name: string; name: string; body?: string; assets: { name: string; browser_download_url: string }[] };
 type Update = Release & { buildNumber: number; apkUrl: string };
@@ -25,7 +28,7 @@ function getInstalledBuild() {
 }
 
 async function findUpdate(installedBuild: number): Promise<Update | null> {
-  if (Platform.OS !== 'android') return null;
+  if (Platform.OS !== 'android' || workspaceTestBuild) return null;
   const response = await fetch(releasesApi, { headers: { Accept: 'application/vnd.github+json' } });
   if (!response.ok) throw new Error(`Update check failed (${response.status})`);
   const releases = await response.json() as Release[];
@@ -96,23 +99,32 @@ export function AppUpdateManager() {
     finally { setDownloading(false); }
   };
   const later = () => setVisible(false);
-  return <Modal visible={visible} animationType="fade" transparent onRequestClose={later}><View style={styles.backdrop}><View style={styles.modal}>
-    <View style={styles.icon}><MaterialSymbol name="cloud_download" size={25} color={colors.primary}/></View>
-    <Text style={styles.title}>JW Organizer update</Text>
-    <Text style={styles.version}>{update?.name || `Feature build ${update?.buildNumber ?? ''}`}</Text>
+  return <MaterialOverlay visible={visible} variant="dialog" icon="cloud_download" title="JW Organizer update"
+    subtitle={update?.name || (update ? `Feature build ${update.buildNumber}` : undefined)}
+    onClose={later} actions={<>
+      <MaterialButton label="Later" variant="text" onPress={later} />
+      <MaterialButton label={downloading ? 'Downloading…' : downloadedUri ? 'Install update' : 'Update now'}
+        icon={downloadedUri ? 'download' : 'download_for_offline'} onPress={download}
+        disabled={checking || downloading || !update} />
+    </>}>
     {!!update?.body?.trim() && <Text style={styles.notes}>{update.body.trim()}</Text>}
-    <Text style={styles.message}>{checking ? 'Checking for updates…' : downloading ? (progress === undefined ? 'Downloading update…' : `Downloading update… ${progress}%`) : message}</Text>
-    {(checking || downloading) && <View style={styles.progress}><LinearProgress label={downloading ? "Update download" : "Checking for updates"} value={downloading ? progress : undefined} /></View>}
-    <Pressable onPress={download} disabled={checking || downloading || !update} style={[styles.primary, (!update || checking || downloading) && styles.disabled]}>{(!checking && !downloading) && <MaterialSymbol name={downloadedUri ? 'download' : 'download_for_offline'} size={18} color={colors.onPrimary}/>}<Text style={styles.primaryText}>{downloading ? 'Downloading…' : downloadedUri ? 'Install update' : 'Update now'}</Text></Pressable>
-    <Pressable onPress={later} style={styles.later}><Text style={styles.laterText}>Later</Text></Pressable>
-  </View></View></Modal>;
+    <Text style={styles.message}>{checking ? 'Checking for updates…' : downloading ?
+      (progress === undefined ? 'Downloading update…' : `Downloading update… ${progress}%`) : message}</Text>
+    {(checking || downloading) && <View style={styles.progress}>
+      <LinearProgress label={downloading ? 'Update download' : 'Checking for updates'} value={downloading ? progress : undefined} />
+    </View>}
+  </MaterialOverlay>;
 }
 
 export function AppUpdateCard() {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
   const build = getInstalledBuild();
-  return <View style={styles.card}><View style={styles.cardIcon}><MaterialSymbol name="cloud_download" size={19} color={colors.primary}/></View><View style={{ flex: 1 }}><Text style={styles.cardTitle}>Automatic app updates</Text><Text style={styles.cardMessage}>New releases are checked when the app opens or returns to the foreground. Updates appear in a popup and download inside the app.</Text><Text style={styles.cardMeta}>Installed build: {build}</Text></View></View>;
+  return <View style={styles.card}><View style={styles.cardIcon}><MaterialSymbol name="cloud_download" size={19} color={colors.primary}/></View><View style={{ flex: 1 }}><Text style={styles.cardTitle}>Automatic app updates</Text><Text style={styles.cardMessage}>{workspaceTestBuild ? 'Install test updates directly from the GitHub test release.' : 'New releases are checked when the app opens or returns to the foreground. Updates appear in a popup and download inside the app.'}</Text><Text style={styles.cardMeta}>Installed build: {build}</Text></View></View>;
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({ backdrop:{flex:1,justifyContent:'center',padding:24,backgroundColor:colors.scrim},modal:{padding:21,borderRadius:24,backgroundColor:colors.surface},icon:{width:49,height:49,borderRadius:17,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer,marginBottom:13},title:{fontSize:19,fontWeight:'700',color:colors.onSurface},version:{fontSize:12,fontWeight:'700',color:colors.primary,marginTop:6},notes:{maxHeight:110,fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:9},message:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:11},progress:{marginTop:12,marginBottom:4},primary:{minHeight:47,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8,marginTop:15,borderRadius:15,backgroundColor:colors.primary},disabled:{opacity:.65},primaryText:{fontSize:13,fontWeight:'700',color:colors.surface},later:{minHeight:42,alignItems:'center',justifyContent:'center',marginTop:4},laterText:{fontSize:12,fontWeight:'700',color:colors.onSurfaceVariant},card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface,flexDirection:'row',alignItems:'flex-start',gap:11},cardIcon:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},cardTitle:{fontSize:13,fontWeight:'700',color:colors.onSurface},cardMessage:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:5},cardMeta:{fontSize:10,color:colors.onSurfaceVariant,marginTop:7} });
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
+  notes: { fontSize: 14, lineHeight: 20, color: colors.onSurfaceVariant },
+  message: { fontSize: 14, lineHeight: 20, color: colors.onSurfaceVariant, marginTop: 8 },
+  progress: { marginTop: 12, marginBottom: 4 },
+  card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface,flexDirection:'row',alignItems:'flex-start',gap:11},cardIcon:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},cardTitle:{fontSize:13,fontWeight:'700',color:colors.onSurface},cardMessage:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:5},cardMeta:{fontSize:10,color:colors.onSurfaceVariant,marginTop:7} });

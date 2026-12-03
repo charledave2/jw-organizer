@@ -1,9 +1,15 @@
 import { AppText as Text, AppTextInput as TextInput } from '../ui/AppText';
 import { useCallback, useState } from 'react';
+import { MaterialOverlay } from '../ui/MaterialOverlay';
+import { MaterialButton } from '../ui/MaterialButton';
+import { MaterialSegments, MaterialSwitch } from '../ui/MaterialSelection';
+import { PalettePicker } from '../ui/PalettePicker';
 import { MaterialSymbol } from '../ui/MaterialSymbol';
-import { Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Constants from 'expo-constants';
+import * as Application from 'expo-application';
 import * as Notifications from 'expo-notifications';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ImagePicker from 'expo-image-picker';
@@ -11,13 +17,20 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as IntentLauncher from 'expo-intent-launcher';
-import { createLocalBackup, getAppSetting, restoreLocalBackup, setAppSetting } from '../data/database';
+import { createLocalBackup, getAppSetting, lastBackupExportKey, restoreLocalBackup, setAppSetting } from '../data/database';
 import { refreshScheduledReminders } from '../data/notifications';
 import { useTracker } from '../state/TrackerContext';
-import { materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
+import { materialType, materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
+
+type LocalBackup = Awaited<ReturnType<typeof createLocalBackup>> & { profilePhotoBase64?: string };
+
+const appVersion = Platform.OS === 'web' ? Constants.expoConfig?.version :
+  Application.nativeApplicationVersion ?? Constants.expoConfig?.version;
+const appBuild = Platform.OS === 'web' ? undefined :
+  Application.nativeBuildVersion ?? Constants.expoConfig?.android?.versionCode;
 
 export default function SettingsScreen() {
-  const { colors, mode, setMode } = useAppTheme();
+  const { colors, preference, setMode, reloadPreferences } = useAppTheme();
   const styles = createStyles(colors);
   const { refreshSessions } = useTracker();
   const [enabled, setEnabled] = useState(true);
@@ -31,6 +44,11 @@ export default function SettingsScreen() {
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [backupMessage, setBackupMessage] = useState('');
+  const [lastBackupExport, setLastBackupExport] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [pendingBackup, setPendingBackup] = useState<LocalBackup>();
+  const [restoring, setRestoring] = useState(false);
+  const [batteryInfoOpen, setBatteryInfoOpen] = useState(false);
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const refresh = useCallback(async () => {
@@ -40,6 +58,7 @@ export default function SettingsScreen() {
     setName(await getAppSetting('profile_name', ''));
     setRole(await getAppSetting('profile_role', 'Publisher'));
     setPhoto(await getAppSetting('profile_photo', ''));
+    setLastBackupExport(await getAppSetting(lastBackupExportKey));
     setBiometricEnabled((await getAppSetting('biometric_enabled', '0')) === '1');
     setBiometricAvailable(await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync());
   }, []);
@@ -74,7 +93,7 @@ export default function SettingsScreen() {
   };
   const openSystemSettings = async () => { try { await Linking.openSettings(); } catch { setMessage('System settings could not be opened on this device.'); } };
   const openBatterySettings = async () => {
-    if (Platform.OS !== 'android') { Alert.alert('Battery settings', 'Battery optimization controls are available in Android system settings.'); return; }
+    if (Platform.OS !== 'android') { setBatteryInfoOpen(true); return; }
     try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.IGNORE_BATTERY_OPTIMIZATION_SETTINGS); }
     catch { try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.BATTERY_SAVER_SETTINGS); } catch { setMessage('Battery settings could not be opened on this device.'); } }
   };
@@ -90,36 +109,100 @@ export default function SettingsScreen() {
     setProfileMessage('Profile photo updated. Save the profile to confirm.');
   };
   const exportBackup = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setBackupMessage('');
     try {
-      const backup = await createLocalBackup() as Awaited<ReturnType<typeof createLocalBackup>> & { profilePhotoBase64?: string };
+      let exportDirectory: string | undefined;
+      if (Platform.OS === 'android') {
+        const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+        if (!permission.granted) return;
+        exportDirectory = permission.directoryUri;
+      }
+      const backup = await createLocalBackup() as LocalBackup;
       const profilePhoto = await getAppSetting('profile_photo', '');
       if (profilePhoto && profilePhoto.startsWith(FileSystem.documentDirectory ?? '\u0000')) {
         backup.profilePhotoBase64 = await FileSystem.readAsStringAsync(profilePhoto, { encoding: FileSystem.EncodingType.Base64 });
       }
-      const uri = `${FileSystem.cacheDirectory}jw-organizer-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      await FileSystem.writeAsStringAsync(uri, JSON.stringify(backup), { encoding: FileSystem.EncodingType.UTF8 });
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: 'Save JW Organizer backup' });
-      setBackupMessage('Backup exported. Choose Drive or local storage in the share options.');
+      const filename = `jw-organizer-backup-${backup.createdAt.replace(/[:.]/g, '-')}`;
+      const contents = JSON.stringify(backup);
+      if (exportDirectory) {
+        const storage = FileSystem.StorageAccessFramework;
+        const uri = await storage.createFileAsync(exportDirectory, filename, 'application/json');
+        try {
+          await storage.writeAsStringAsync(uri, contents, { encoding: FileSystem.EncodingType.UTF8 });
+        } catch (error) {
+          await storage.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          throw error;
+        }
+      } else if (Platform.OS === 'web') {
+        const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${filename}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        if (!FileSystem.cacheDirectory || !(await Sharing.isAvailableAsync())) throw new Error('Sharing is unavailable.');
+        const uri = `${FileSystem.cacheDirectory}${filename}.json`;
+        await FileSystem.writeAsStringAsync(uri, contents, { encoding: FileSystem.EncodingType.UTF8 });
+        await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: 'Save JW Organizer backup' });
+        setBackupMessage('Use Save to Files in the share sheet to keep a copy.');
+        return;
+      }
+      setLastBackupExport(backup.createdAt);
+      try {
+        await setAppSetting(lastBackupExportKey, backup.createdAt);
+        setBackupMessage(Platform.OS === 'web' ? 'Backup download requested.' : 'Backup saved in the selected folder.');
+      } catch {
+        setBackupMessage('Backup export started, but its date could not be recorded.');
+      }
     } catch { setBackupMessage('Backup could not be exported. Try again.'); }
+    finally { setExporting(false); }
   };
   const importBackup = async () => {
     try {
       const picked = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'text/json'], copyToCacheDirectory: true });
       if (picked.canceled || !picked.assets[0]) return;
-      const contents = await FileSystem.readAsStringAsync(picked.assets[0].uri, { encoding: FileSystem.EncodingType.UTF8 });
-      const parsed = JSON.parse(contents) as Awaited<ReturnType<typeof createLocalBackup>> & { profilePhotoBase64?: string };
-      if (parsed.profilePhotoBase64) {
-        const photoUri = `${FileSystem.documentDirectory}profile-restored-${Date.now()}.jpg`;
-        await FileSystem.writeAsStringAsync(photoUri, parsed.profilePhotoBase64, { encoding: FileSystem.EncodingType.Base64 });
-        const settings = parsed.tables.app_settings as { setting_key: string; setting_value: string }[];
-        const photoSetting = settings.find((item) => item.setting_key === 'profile_photo');
-        if (photoSetting) photoSetting.setting_value = photoUri;
+      const asset = picked.assets[0];
+      const contents = Platform.OS === 'web' && asset.file ? await asset.file.text() :
+        await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.UTF8 });
+      const parsed = JSON.parse(contents) as LocalBackup;
+      if (parsed?.format !== 'jw-organizer-backup' || parsed.version !== 1 || !parsed.tables) {
+        throw new Error('Invalid backup file.');
       }
-      Alert.alert('Restore backup?', 'This will replace the current local app data.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Restore', style: 'destructive', onPress: () => { void (async () => { try { await restoreLocalBackup(parsed); await refreshSessions(); const notificationsEnabled = (await getAppSetting('reminder_notifications_enabled', '1')) === '1'; await refreshScheduledReminders(notificationsEnabled); await refresh(); setBackupMessage('Backup restored. Data and reminders have been refreshed.'); } catch (error) { setBackupMessage(error instanceof Error ? error.message : 'Backup could not be restored.'); } })(); } },
-      ]);
+      setPendingBackup(parsed);
     } catch { setBackupMessage('Backup could not be read. Choose a valid JW Organizer JSON backup.'); }
+  };
+  const cancelRestore = () => { if (!restoring) setPendingBackup(undefined); };
+  const restoreBackup = async () => {
+    if (!pendingBackup || restoring) return;
+    setRestoring(true);
+    try {
+      if (pendingBackup.profilePhotoBase64 && Platform.OS !== 'web') {
+        const settings = pendingBackup.tables.app_settings as { setting_key: string; setting_value: string }[];
+        const photoSetting = settings.find((item) => item.setting_key === 'profile_photo');
+        if (photoSetting) {
+          const photoUri = `${FileSystem.documentDirectory}profile-restored-${Date.now()}.jpg`;
+          await FileSystem.writeAsStringAsync(photoUri, pendingBackup.profilePhotoBase64, { encoding: FileSystem.EncodingType.Base64 });
+          photoSetting.setting_value = photoUri;
+        }
+      }
+      await restoreLocalBackup(pendingBackup);
+      await reloadPreferences();
+      await refreshSessions();
+      if (Platform.OS !== 'web') {
+        const notificationsEnabled = (await getAppSetting('reminder_notifications_enabled', '1')) === '1';
+        await refreshScheduledReminders(notificationsEnabled);
+      }
+      await refresh();
+      setBackupMessage('Backup restored. Data and reminders have been refreshed.');
+    } catch (error) {
+      setBackupMessage(error instanceof Error ? error.message : 'Backup could not be restored.');
+    } finally {
+      setPendingBackup(undefined);
+      setRestoring(false);
+    }
   };
   const changeBiometric = async (next: boolean) => {
     setMessage('');
@@ -134,7 +217,7 @@ export default function SettingsScreen() {
   };
 
   return <SafeAreaView style={styles.safe} edges={['top']}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-    <View style={styles.header}><View><Text accessibilityRole="header" style={styles.heading}>Settings</Text><Text style={styles.subtitle}>Customize the app to your preferences.</Text></View></View>
+    <View style={styles.header}><Text accessibilityRole="header" style={styles.heading}>Settings</Text></View>
     <Text style={styles.section}>Profile</Text>
     <View style={styles.card}>
       <View style={styles.profileRow}>
@@ -146,102 +229,117 @@ export default function SettingsScreen() {
     </View>
 
     <Text style={styles.section}>Appearance</Text>
-    <View style={styles.card}><View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name={mode === 'dark' ? 'dark_mode' : 'light_mode'} size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Theme</Text><Text style={styles.meta}>Choose the app-wide theme.</Text></View></View><View style={styles.themePicker}><Pressable accessibilityRole="radio" accessibilityLabel="Light" aria-checked={mode === 'light'} onPress={() => setMode('light')} style={[styles.themeOption, mode === 'light' && styles.themeOptionActive]}><MaterialSymbol name="light_mode" size={15} color={mode === 'light' ? colors.onSecondaryContainer : colors.onSurfaceVariant}/><Text style={[styles.themeText, mode === 'light' && styles.themeTextActive]}>Light</Text></Pressable><Pressable accessibilityRole="radio" accessibilityLabel="Dark" aria-checked={mode === 'dark'} onPress={() => setMode('dark')} style={[styles.themeOption, mode === 'dark' && styles.themeOptionActive]}><MaterialSymbol name="dark_mode" size={15} color={mode === 'dark' ? colors.onSecondaryContainer : colors.onSurfaceVariant}/><Text style={[styles.themeText, mode === 'dark' && styles.themeTextActive]}>Dark</Text></Pressable></View></View>
+    <View style={styles.card}>
+      <Text style={styles.title}>Theme</Text>
+      <MaterialSegments label="App theme" value={preference} onChange={setMode}
+        options={[{ value: 'system', label: 'Follow system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
+      <PalettePicker />
+    </View>
 
     <Text style={styles.section}>Security</Text>
-    <View style={styles.card}><View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="fingerprint" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Biometric authentication</Text><Text style={styles.meta}>{biometricAvailable ? 'Use fingerprint or face unlock when opening the app.' : 'Set up fingerprint or face unlock on your device first.'}</Text></View><Switch value={biometricEnabled} onValueChange={changeBiometric} trackColor={{ false: colors.surfaceContainerHighest, true: colors.primary }} thumbColor={biometricEnabled ? colors.onPrimary : colors.outline}/></View></View>
+    <View style={styles.card}><View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="fingerprint" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Biometric authentication</Text><Text style={styles.meta}>{biometricAvailable ? 'Use fingerprint or face unlock when opening the app.' : 'Set up fingerprint or face unlock on your device first.'}</Text></View><MaterialSwitch label="Biometric authentication" value={biometricEnabled} onChange={changeBiometric} /></View></View>
 
     <Text style={styles.section}>Notifications</Text>
     <View style={styles.card}>
-      <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="notifications" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Push notifications</Text><Text style={styles.meta}>{enabled ? 'Local reminder notifications are on' : 'Reminder notifications are off'}</Text></View><Switch value={enabled} onValueChange={changeNotifications} disabled={busy} trackColor={{ false: colors.surfaceContainerHighest, true: colors.primary }} thumbColor={enabled ? colors.onPrimary : colors.outline} /></View>
+      <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="notifications" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Reminder notifications</Text></View><MaterialSwitch label="Reminder notifications" value={enabled} onChange={changeNotifications} disabled={busy} /></View>
       <View style={styles.divider} />
       <View style={styles.statusRow}><View style={[styles.statusDot, permission?.granted ? styles.statusOn : styles.statusOff]} /><Text style={styles.statusText}>{permission?.granted ? 'Allowed in Android' : permission?.canAskAgain === false ? 'Blocked in Android' : 'Not enabled in Android'}</Text></View>
-      {permission?.granted ? null : <Pressable onPress={openSystemSettings} style={styles.secondaryButton}><MaterialSymbol name="settings" size={16} color={colors.primary} /><Text style={styles.secondaryText}>Open permission settings</Text></Pressable>}
+      {permission?.granted ? null : <View style={styles.permissionAction}><MaterialButton label="Open permission settings" icon="settings" variant="tonal" onPress={openSystemSettings} /></View>}
     </View>
 
-    <Text style={styles.section}>Battery</Text>
+    <Text style={styles.section}>Reminder troubleshooting</Text>
     <Pressable accessibilityRole="button" onPress={openBatterySettings} style={styles.card}>
       <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="battery_charging_full" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Allow background activity</Text><Text style={styles.meta}>For longer sessions, set JW Organizer to Unrestricted in Android battery settings. The system may still manage apps based on your device settings.</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></View>
     </Pressable>
     {message ? <View style={styles.message}><MaterialSymbol name="info" size={17} color={colors.primary} /><Text style={styles.messageText}>{message}</Text></View> : null}
 
-    <Text style={styles.section}>Privacy and storage</Text>
+    <Text style={styles.section}>Data &amp; backup</Text>
     <View style={styles.card}>
-      <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="smartphone" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Device-only data</Text><Text style={styles.meta}>Plans, notes, records, and reminders are stored in your phone’s local database.</Text></View></View>
+      <Text style={styles.title}>Saved on this device</Text>
+      <Text style={styles.meta}>Your plans, notes, records, and reminders are stored locally.</Text>
       <View style={styles.divider} />
-      <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="cloud_off" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Offline by default</Text><Text style={styles.meta}>No account or cloud sync is required. Android delivers local notifications.</Text></View></View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Backup and restore"
+        onPress={() => { setBackupMessage(''); setBackupOpen(true); }} style={styles.settingsAction}>
+        <View style={styles.rowBody}>
+          <Text style={styles.title}>Backup and restore</Text>
+          <Text style={styles.meta}>{lastBackupExport ? `Last backup export: ${new Date(lastBackupExport).toLocaleString()}` : 'No backup export yet'}</Text>
+        </View>
+        <MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} />
+      </Pressable>
     </View>
 
-    <Text style={styles.section}>Backup and restore</Text>
-    <Pressable accessibilityRole="button" onPress={() => { setBackupMessage(''); setBackupOpen(true); }} style={styles.card}>
-      <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="cloud_download" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Backup and restore</Text><Text style={styles.meta}>Create a local backup or choose an existing backup file.</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></View>
-    </Pressable>
-
-    <Text style={styles.privacy}>JW Organizer · Made for personal use</Text>
+    <Text style={styles.section}>About</Text>
+    <View style={styles.card}>
+      <Text style={styles.title}>JW Organizer</Text>
+      <Text style={styles.meta}>Version {appVersion ?? 'unavailable'}{appBuild ? ` · Build ${appBuild}` : ''}</Text>
+    </View>
   </ScrollView>
-  <Modal visible={profileEditorOpen} animationType="slide" transparent onRequestClose={() => setProfileEditorOpen(false)}>
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={styles.modalBackdrop}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end' }}><View style={styles.modalCard}>
-      <View style={styles.modalHeader}><Text style={styles.modalTitle}>Edit profile</Text><Pressable accessibilityLabel="Close" onPress={() => setProfileEditorOpen(false)}><MaterialSymbol name="close" size={22} color={colors.onSurface} /></Pressable></View>
-      <Pressable onPress={choosePhoto} style={styles.photoPicker}>{photo ? <Image source={{ uri: photo }} style={styles.photoPreview} /> : <View style={styles.photoPlaceholder}><MaterialSymbol name="person" size={30} color={colors.primary} /></View>}<View style={styles.photoHint}><MaterialSymbol name="photo_camera" size={16} color={colors.primary} /><Text style={styles.secondaryText}>Choose photo</Text></View></Pressable>
+  <MaterialOverlay visible={profileEditorOpen} title="Edit profile" onClose={() => setProfileEditorOpen(false)}
+    actions={<MaterialButton label="Save profile" onPress={saveProfile} />}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Choose photo" onPress={choosePhoto} style={styles.photoPicker}>{photo ? <Image source={{ uri: photo }} style={styles.photoPreview} /> : <View style={styles.photoPlaceholder}><MaterialSymbol name="person" size={30} color={colors.primary} /></View>}<View style={styles.photoHint}><MaterialSymbol name="photo_camera" size={16} color={colors.primary} /><Text style={styles.secondaryText}>Choose photo</Text></View></Pressable>
       <Text style={styles.fieldLabel}>Name</Text><TextInput value={name} onChangeText={(value) => { setName(value); setProfileMessage(''); }} placeholder="Enter a name" placeholderTextColor={colors.onSurfaceVariant} style={styles.input} />
       <Text style={styles.fieldLabel}>Role</Text><TextInput value={role} onChangeText={(value) => { setRole(value); setProfileMessage(''); }} placeholder="Example: Publisher" placeholderTextColor={colors.onSurfaceVariant} style={styles.input} />
-      <Pressable onPress={saveProfile} style={styles.saveButton}><Text style={styles.saveButtonText}>Save profile</Text></Pressable>
-    </View></ScrollView></View></KeyboardAvoidingView>
-  </Modal>
-  <Modal visible={backupOpen} animationType="slide" transparent onRequestClose={() => setBackupOpen(false)}>
-    <View style={styles.modalBackdrop}><View style={styles.modalCard}>
-      <View style={styles.modalHeader}><Text style={styles.modalTitle}>Backup and restore</Text><Pressable accessibilityLabel="Close" onPress={() => setBackupOpen(false)}><MaterialSymbol name="close" size={22} color={colors.onSurface} /></Pressable></View>
+    {profileMessage && <Text style={styles.profileMessage}>{profileMessage}</Text>}
+  </MaterialOverlay>
+  <MaterialOverlay visible={backupOpen} title={pendingBackup ? 'Restore backup?' : 'Backup and restore'}
+    variant={pendingBackup ? 'dialog' : 'sheet'} icon={pendingBackup ? 'refresh' : undefined}
+    onClose={pendingBackup ? cancelRestore : () => setBackupOpen(false)}
+    actions={pendingBackup && <>
+      <MaterialButton label="Cancel" variant="text" disabled={restoring} onPress={cancelRestore} />
+      <MaterialButton label={restoring ? 'Restoring…' : 'Restore'} variant="destructive" disabled={restoring} onPress={restoreBackup} />
+    </>}>
+    {pendingBackup ? <Text style={styles.dialogMessage}>This will replace the current local app data.</Text> : <>
       <Text style={styles.meta}>Export a local JSON backup or restore an existing backup file.</Text>
-      <Pressable onPress={exportBackup} style={styles.backupAction}><View style={styles.iconBox}><MaterialSymbol name="share" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Create backup</Text><Text style={styles.meta}>Choose where to save the exported file.</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></Pressable>
-      <Pressable onPress={importBackup} style={styles.backupAction}><View style={styles.iconBox}><MaterialSymbol name="refresh" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Restore backup</Text><Text style={styles.meta}>Choose an existing JSON backup. Confirmation is required before restoring.</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Create backup" disabled={exporting} onPress={exportBackup} style={styles.backupAction}><View style={styles.iconBox}><MaterialSymbol name="download_for_offline" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>{exporting ? 'Exporting…' : 'Create backup'}</Text><Text style={styles.meta}>{Platform.OS === 'android' ? 'Choose a folder for the backup file.' : 'Export a copy of your data.'}</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Restore backup" disabled={exporting} onPress={importBackup} style={styles.backupAction}><View style={styles.iconBox}><MaterialSymbol name="refresh" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Restore backup</Text><Text style={styles.meta}>Choose an existing JSON backup. Confirmation is required before restoring.</Text></View><MaterialSymbol name="chevron_right" size={18} color={colors.onSurfaceVariant} /></Pressable>
       {backupMessage ? <Text style={styles.profileMessage}>{backupMessage}</Text> : null}
-    </View></View>
-  </Modal>
+    </>}
+  </MaterialOverlay>
+  <MaterialOverlay visible={batteryInfoOpen} variant="dialog" icon="info" title="Battery settings"
+    onClose={() => setBatteryInfoOpen(false)}
+    actions={<MaterialButton label="OK" variant="text" onPress={() => setBatteryInfoOpen(false)} />}>
+    <Text style={styles.dialogMessage}>Battery optimization controls are available in Android system settings.</Text>
+  </MaterialOverlay>
   </SafeAreaView>;
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safe:{flex:1,backgroundColor:colors.background},
   content: materialStyles.page,
-  header:{minHeight:65,justifyContent:'center'},
+  header: materialStyles.pageHeader,
   heading: { ...materialStyles.headline, color: colors.onSurface },
-  subtitle: { ...materialStyles.body, color: colors.onSurfaceVariant, marginTop: 4 },
-  section:{fontSize:14,fontWeight:'700',color:colors.onSurface,marginTop:23,marginBottom:10},
-  card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  section:{ ...materialType.titleMedium, color:colors.onSurface,marginTop:23,marginBottom:10 },
+  card:{padding:12,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
   row:{flexDirection:'row',alignItems:'center',gap:11},
   profileRow:{flexDirection:'row',alignItems:'center',gap:12},
   profilePhoto:{width:58,height:58,borderRadius:29,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center',overflow:'hidden'},
   profileImage:{width:'100%',height:'100%'},
-  iconAction:{width:38,height:38,borderRadius:12,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
+  iconAction:{width:48,height:48,borderRadius:16,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
   iconBox:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},
   rowBody:{flex:1},
-  title:{fontSize:13,fontWeight:'700',color:colors.onSurface},
-  meta:{fontSize:11,color:colors.onSurfaceVariant,marginTop:4,lineHeight:16},
-  divider:{height:1,backgroundColor:colors.outlineVariant,marginVertical:13},
-  fieldLabel:{fontSize:11,fontWeight:'700',color:colors.onSurface,marginTop:9,marginBottom:5},
+  title:{ ...materialType.titleMedium, color:colors.onSurface },
+  meta:{ ...materialType.bodySmall, color:colors.onSurfaceVariant,marginTop:4 },
+  divider:{height:1,backgroundColor:colors.outlineVariant,marginVertical:11},
+  fieldLabel: { ...materialStyles.fieldLabel, color: colors.onSurface },
   input: { ...materialStyles.outlinedField, borderColor: colors.outline, color: colors.onSurface, backgroundColor: colors.surface },
-  saveButton: { ...materialStyles.filledButton, backgroundColor: colors.primary, marginTop: 18 },
-  saveButtonText:{fontSize:12,fontWeight:'700',color:colors.onPrimary},
+
+
   profileMessage:{fontSize:10,color:colors.primary,marginTop:8},
-  themePicker:{flexDirection:'row',gap:8,marginTop:13},
-  themeOption:{flex:1,minHeight:39,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,borderRadius: 8,backgroundColor:colors.background},
-  themeOptionActive:{backgroundColor:colors.secondaryContainer},
-  themeText:{fontSize:11,color:colors.onSurfaceVariant,fontWeight:'600'},
-  themeTextActive:{color:colors.onSecondaryContainer},
   statusRow:{flexDirection:'row',alignItems:'center',gap:8},
   statusDot:{width:8,height:8,borderRadius:4},
   statusOn:{backgroundColor:colors.primary},
   statusOff:{backgroundColor:colors.tertiary},
   statusText:{fontSize:11,color:colors.onSurfaceVariant},
-  secondaryButton:{minHeight:39,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7,marginTop:12,borderRadius:13,backgroundColor:colors.secondaryContainer},
+  permissionAction:{marginTop:12},
   secondaryText:{fontSize:11,fontWeight:'700',color:colors.onSecondaryContainer},
   message:{flexDirection:'row',alignItems:'flex-start',gap:7,padding:11,marginTop:9,borderRadius:13,backgroundColor:colors.secondaryContainer},
   messageText:{flex:1,fontSize:11,color:colors.onSecondaryContainer,lineHeight:16},
-  privacy:{fontSize:10,color:colors.onSurfaceVariant,alignSelf:'center',marginTop:21},
-  modalBackdrop:{flex:1,backgroundColor: colors.scrim,justifyContent:'flex-end'},
-  modalCard: { ...materialStyles.sheet, padding:20,paddingBottom:30,backgroundColor: colors.surfaceContainerLow },
-  modalHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:16},
-  modalTitle:{fontSize:18,fontWeight:'700',color:colors.onSurface},
+  settingsAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
+
+
+
+
+  dialogMessage: { ...materialStyles.body, color: colors.onSurfaceVariant },
   photoPicker:{alignItems:'center',marginBottom:6},
   photoPreview:{width:84,height:84,borderRadius:42},
   photoPlaceholder:{width:84,height:84,borderRadius:42,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},

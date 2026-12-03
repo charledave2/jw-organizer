@@ -2,7 +2,7 @@
   "expo": {
     "name": "JW Organizer",
     "slug": "jw-organizer",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -34,13 +34,18 @@
       ],
       [
         "expo-local-authentication",
-        { "faceIDPermission": "Allow JW Organizer to use Face ID." }
+        {
+          "faceIDPermission": "Allow JW Organizer to use Face ID."
+        }
       ],
       [
         "expo-location",
-        { "locationWhenInUsePermission": "Allow JW Organizer to add your current address to a Bible study or return visit record." }
+        {
+          "locationWhenInUsePermission": "Allow JW Organizer to add your current address to a Bible study or return visit record."
+        }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "./plugins/withMaterialPickerTheme"
     ],
     "ios": {
       "supportsTablet": true
@@ -49,10 +54,12 @@
       "package": "com.charledave.jworganizer",
       "versionCode": 1,
       "allowBackup": false,
-      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#315E4B",
+        "backgroundColor": "#29264F",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

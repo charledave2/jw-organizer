@@ -55,6 +55,7 @@ function AppTabs() {
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <AppUpdateManager />
       <Tabs
+        backBehavior="history"
         tabBar={(props) => <OrganizerNavigation {...props} layout={layout} />}
         screenOptions={{
           headerShown: false,

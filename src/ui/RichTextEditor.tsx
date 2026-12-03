@@ -27,6 +27,6 @@ export function RichTextEditor({ value, onChange, placeholder, minHeight = 150 }
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  editor: { borderWidth: 1, borderColor: colors.outline, borderRadius: 8, overflow: 'hidden', padding: 12, marginTop: 7, backgroundColor: colors.surface },
+  editor: { borderWidth: 1, borderColor: colors.outline, borderRadius: 8, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 10, marginTop: 7, backgroundColor: colors.surface },
   input: { minHeight: 65, padding: 0, fontSize: 15, lineHeight: 22, color: colors.onSurface },
 });
