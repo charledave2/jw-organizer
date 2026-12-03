@@ -1,0 +1,16 @@
+name: Publish workspace box alignment APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish the existing APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum --check apk.sha256
+          gh release create "$(cat release-tag)" jw-organizer-test-box-alignment-arm64.apk --target "$(cat release-base)" --title 'JW Organizer Test — Calendar and Form Alignment' --notes-file release-notes.md --prerelease --latest=false
