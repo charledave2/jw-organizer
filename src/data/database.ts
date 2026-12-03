@@ -231,6 +231,27 @@ export async function setAppSetting(key: string, value: string) {
   await db.runAsync('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value', key, value);
 }
 
+export type LocalProfile = { name: string; role: string; photo: string };
+
+export async function getLocalProfile(): Promise<LocalProfile> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ setting_key: string; setting_value: string }>(
+    "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('profile_name', 'profile_role', 'profile_photo')",
+  );
+  const values = Object.fromEntries(rows.map(({ setting_key, setting_value }) => [setting_key, setting_value]));
+  return { name: values.profile_name ?? '', role: values.profile_role ?? 'Publisher', photo: values.profile_photo ?? '' };
+}
+
+export async function saveLocalProfile({ name, role, photo }: LocalProfile) {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO app_settings (setting_key, setting_value)
+     VALUES ('profile_name', ?), ('profile_role', ?), ('profile_photo', ?)
+     ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`,
+    name, role, photo,
+  );
+}
+
 export async function getOrganizerNotes(category: NoteCategory) {
   const db = await getDatabase();
   return db.getAllAsync<OrganizerNote>('SELECT * FROM organizer_notes WHERE category = ? ORDER BY note_date DESC, updated_at DESC', category);

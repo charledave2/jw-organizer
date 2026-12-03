@@ -1,6 +1,6 @@
 {
   "name": "jw-organizer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/google-sans": "^0.4.3",

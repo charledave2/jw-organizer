@@ -1,6 +1,6 @@
 import { AppText as Text } from '../ui/AppText';
-import { ComponentProps, useCallback, useMemo, useState } from 'react';
-import { Href, useFocusEffect, useRouter } from 'expo-router';
+import { ComponentProps, useMemo, useState } from 'react';
+import { Href, useRouter } from 'expo-router';
 import { MaterialSymbol } from '../ui/MaterialSymbol';
 import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,7 +11,8 @@ import { MaterialButton } from '../ui/MaterialButton';
 import { CircularProgress } from '../ui/MaterialProgress';
 import { materialType, materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
 import { useNavigationLayout } from '../ui/OrganizerNavigation';
-import { getAppSetting, localDateKey, ServiceSession } from '../data/database';
+import { localDateKey, ServiceSession } from '../data/database';
+import { ProfileEditor, useProfile } from '../ui/ProfileEditor';
 
 type IconName = ComponentProps<typeof MaterialSymbol>['name'];
 
@@ -81,14 +82,9 @@ export default function HomeScreen() {
     }
   };
   const [counts, setCounts] = useState(zeroCounts);
-  const [profileName, setProfileName] = useState('');
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    getAppSetting('profile_name', '').then((value) => {
-      if (active) setProfileName(value);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []));
+  const { profile, ready: profileReady, setProfile } = useProfile();
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileName = profile.name.trim();
   const today = localDateKey();
   const todaySessions = useMemo(() => sessions.filter((session) => session.service_date === today), [sessions, today]);
   const recentSessions = sessions.slice(0, 4);
@@ -120,8 +116,9 @@ export default function HomeScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Open reminders" onPress={() => router.push('/reminders')} style={styles.toolbarButton}>
               <MaterialSymbol name="notifications" size={23} color={colors.onSurfaceVariant} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Open settings" onPress={() => router.push('/settings')} style={styles.avatar}>
-              {profileName.trim() ? <Text style={styles.avatarText}>{Array.from(profileName.trim())[0]?.toLocaleUpperCase()}</Text> :
+            <Pressable accessibilityRole="button" accessibilityLabel="Edit profile" disabled={!profileReady} onPress={() => setProfileOpen(true)} style={styles.avatar}>
+              {profile.photo ? <Image source={{ uri: profile.photo }} style={styles.avatarImage} /> : profileName ?
+                <Text style={styles.avatarText}>{Array.from(profileName)[0]?.toLocaleUpperCase()}</Text> :
                 <MaterialSymbol name="person" size={22} color={colors.onPrimaryContainer} />}
             </Pressable>
           </View>
@@ -131,7 +128,7 @@ export default function HomeScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.content, columns && styles.contentWide]}>
         <View style={styles.greetingBlock}>
           {!wide && <Text style={styles.mobileDate}>{dateLabel}</Text>}
-          <Text accessibilityRole="header" style={[styles.greeting, columns && styles.greetingWide]}>{profileName.trim() ? `Good day, ${profileName.trim()}` : 'Good day'}</Text>
+          <Text accessibilityRole="header" style={[styles.greeting, columns && styles.greetingWide]}>{profileName ? `Good day, ${profileName}` : 'Good day'}</Text>
           <Text style={styles.subtitle}>Keep track of your ministry, plans, and notes.</Text>
         </View>
 
@@ -232,6 +229,8 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
+      {profileOpen && <ProfileEditor profile={profile} onClose={() => setProfileOpen(false)}
+        onSave={(next) => { setProfile(next); setProfileOpen(false); }} />}
       <MaterialOverlay visible={logVisible} onClose={() => setLogVisible(false)} title="Log session"
         subtitle={`${formatClock(elapsedSeconds)} · ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`}
         closeLabel="Close log session" actions={<MaterialButton label="Save session" onPress={saveLog} />}>
@@ -282,7 +281,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   dateChip: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.surfaceContainerLow, paddingHorizontal: 13, minHeight: 36, borderRadius: 20 },
   dateLabel: { color: colors.onSurfaceVariant, fontSize: 13, fontWeight: '500' },
   toolbarButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryContainer },
+  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryContainer, overflow: 'hidden' },
+  avatarImage: { width: '100%', height: '100%' },
   avatarText: { color: colors.onPrimaryContainer, fontSize: 17, fontWeight: '700' },
   content: { ...materialStyles.page, maxWidth: 720, paddingTop: 28 },
   contentWide: { maxWidth: 1250, paddingHorizontal: 38, paddingTop: 34 },

@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleProp, Style
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from './AppText';
 import { MaterialSymbol } from './MaterialSymbol';
-import { useNavigationLayout } from './OrganizerNavigation';
+import { floatingNavigationTopGap, useNavigationLayout } from './OrganizerNavigation';
 import { materialType, pageMaxWidth, spacing, useAppTheme } from './theme';
 
 const fabHeight = 56;
@@ -18,7 +18,7 @@ export function MaterialActionPage({ actionLabel, onAction, contentStyle, childr
   const { colors } = useAppTheme();
   const { layout, contentWidth } = useNavigationLayout();
   const insets = useSafeAreaInsets();
-  const bottom = fabMargin + (layout === 'bar' ? 0 : insets.bottom);
+  const bottom = layout === 'bar' ? fabMargin - floatingNavigationTopGap : fabMargin + insets.bottom;
   const pageEdge = Math.max(0, (contentWidth - pageMaxWidth) / 2) + spacing.lg;
   const end = Math.max(pageEdge, fabMargin + Math.max(insets.left, insets.right));
 

@@ -1,9 +1,10 @@
-import { AppText as Text, AppTextInput as TextInput } from '../ui/AppText';
+import { AppText as Text } from '../ui/AppText';
 import { useCallback, useState } from 'react';
 import { MaterialOverlay } from '../ui/MaterialOverlay';
 import { MaterialButton } from '../ui/MaterialButton';
 import { MaterialSegments, MaterialSwitch } from '../ui/MaterialSelection';
 import { PalettePicker } from '../ui/PalettePicker';
+import { ProfileEditor, useProfile } from '../ui/ProfileEditor';
 import { MaterialSymbol } from '../ui/MaterialSymbol';
 import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -12,7 +13,6 @@ import Constants from 'expo-constants';
 import * as Application from 'expo-application';
 import * as Notifications from 'expo-notifications';
 import * as LocalAuthentication from 'expo-local-authentication';
-import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -38,10 +38,8 @@ export default function SettingsScreen() {
   const [permission, setPermission] = useState<Notifications.PermissionResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [name, setName] = useState('');
-  const [role, setRole] = useState('Publisher');
+  const { profile, ready: profileReady, setProfile, refreshProfile } = useProfile();
   const [profileMessage, setProfileMessage] = useState('');
-  const [photo, setPhoto] = useState('');
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [backupMessage, setBackupMessage] = useState('');
@@ -56,9 +54,6 @@ export default function SettingsScreen() {
     const value = await getAppSetting('reminder_notifications_enabled', '1');
     setEnabled(value === '1');
     setPermission(await Notifications.getPermissionsAsync());
-    setName(await getAppSetting('profile_name', ''));
-    setRole(await getAppSetting('profile_role', 'Publisher'));
-    setPhoto(await getAppSetting('profile_photo', ''));
     setLastBackupExport(await getAppSetting(lastBackupExportKey));
     setBiometricEnabled((await getAppSetting('biometric_enabled', '0')) === '1');
     setBiometricAvailable(await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync());
@@ -97,17 +92,6 @@ export default function SettingsScreen() {
     if (Platform.OS !== 'android') { setBatteryInfoOpen(true); return; }
     try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.IGNORE_BATTERY_OPTIMIZATION_SETTINGS); }
     catch { try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.BATTERY_SAVER_SETTINGS); } catch { setMessage('Battery settings could not be opened on this device.'); } }
-  };
-  const saveProfile = async () => { await setAppSetting('profile_name', name.trim()); await setAppSetting('profile_role', role.trim() || 'Publisher'); await setAppSetting('profile_photo', photo); setProfileMessage('Profile saved on this device.'); setProfileEditorOpen(false); };
-  const choosePhoto = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permissionResult.granted) { setProfileMessage('Allow photo access to choose an image.'); return; }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
-    if (result.canceled || !result.assets[0]) return;
-    const destination = `${FileSystem.documentDirectory}profile-${Date.now()}.jpg`;
-    await FileSystem.copyAsync({ from: result.assets[0].uri, to: destination });
-    setPhoto(destination);
-    setProfileMessage('Profile photo updated. Save the profile to confirm.');
   };
   const exportBackup = async () => {
     if (exporting) return;
@@ -191,6 +175,7 @@ export default function SettingsScreen() {
       }
       await restoreLocalBackup(pendingBackup);
       await reloadPreferences();
+      await refreshProfile();
       await refreshSessions();
       if (Platform.OS !== 'web') {
         const notificationsEnabled = (await getAppSetting('reminder_notifications_enabled', '1')) === '1';
@@ -222,9 +207,9 @@ export default function SettingsScreen() {
     <Text style={styles.section}>Profile</Text>
     <View style={styles.card}>
       <View style={styles.profileRow}>
-        <View style={styles.profilePhoto}>{photo ? <Image source={{ uri: photo }} style={styles.profileImage} /> : <MaterialSymbol name="person" size={25} color={colors.primary} />}</View>
-        <View style={styles.rowBody}><Text style={styles.title}>{name.trim() || 'User name'}</Text><Text style={styles.meta}>{role.trim() || 'Role'}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Edit profile" onPress={() => setProfileEditorOpen(true)} style={styles.iconAction}><MaterialSymbol name="edit" size={19} color={colors.primary} /></Pressable>
+        <View style={styles.profilePhoto}>{profile.photo ? <Image source={{ uri: profile.photo }} style={styles.profileImage} /> : <MaterialSymbol name="person" size={25} color={colors.primary} />}</View>
+        <View style={styles.rowBody}><Text style={styles.title}>{profile.name.trim() || 'User name'}</Text><Text style={styles.meta}>{profile.role.trim() || 'Role'}</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Edit profile" disabled={!profileReady} onPress={() => setProfileEditorOpen(true)} style={styles.iconAction}><MaterialSymbol name="edit" size={19} color={colors.primary} /></Pressable>
       </View>
       {profileMessage ? <Text style={styles.profileMessage}>{profileMessage}</Text> : null}
     </View>
@@ -275,13 +260,12 @@ export default function SettingsScreen() {
       <Text style={styles.meta}>Version {appVersion ?? 'unavailable'}{appBuild ? ` · Build ${appBuild}` : ''}</Text>
     </View>
   </ScrollView>
-  <MaterialOverlay visible={profileEditorOpen} title="Edit profile" onClose={() => setProfileEditorOpen(false)}
-    actions={<MaterialButton label="Save profile" onPress={saveProfile} />}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Choose photo" onPress={choosePhoto} style={styles.photoPicker}>{photo ? <Image source={{ uri: photo }} style={styles.photoPreview} /> : <View style={styles.photoPlaceholder}><MaterialSymbol name="person" size={30} color={colors.primary} /></View>}<View style={styles.photoHint}><MaterialSymbol name="photo_camera" size={16} color={colors.primary} /><Text style={styles.secondaryText}>Choose photo</Text></View></Pressable>
-      <Text style={styles.fieldLabel}>Name</Text><TextInput value={name} onChangeText={(value) => { setName(value); setProfileMessage(''); }} placeholder="Enter a name" placeholderTextColor={colors.onSurfaceVariant} style={styles.input} />
-      <Text style={styles.fieldLabel}>Role</Text><TextInput value={role} onChangeText={(value) => { setRole(value); setProfileMessage(''); }} placeholder="Example: Publisher" placeholderTextColor={colors.onSurfaceVariant} style={styles.input} />
-    {profileMessage && <Text style={styles.profileMessage}>{profileMessage}</Text>}
-  </MaterialOverlay>
+  {profileEditorOpen && <ProfileEditor profile={profile} onClose={() => setProfileEditorOpen(false)}
+    onSave={(next) => {
+      setProfile(next);
+      setProfileMessage('Profile saved on this device.');
+      setProfileEditorOpen(false);
+    }} />}
   <MaterialOverlay visible={backupOpen} title={pendingBackup ? 'Restore backup?' : 'Backup and restore'}
     variant={pendingBackup ? 'dialog' : 'sheet'} icon={pendingBackup ? 'refresh' : undefined}
     onClose={pendingBackup ? cancelRestore : () => setBackupOpen(false)}
@@ -321,8 +305,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   title:{ ...materialType.titleMedium, color:colors.onSurface },
   meta:{ ...materialType.bodySmall, color:colors.onSurfaceVariant,marginTop:4 },
   divider:{height:1,backgroundColor:colors.outlineVariant,marginVertical:11},
-  fieldLabel: { ...materialStyles.fieldLabel, color: colors.onSurface },
-  input: { ...materialStyles.outlinedField, borderColor: colors.outline, color: colors.onSurface, backgroundColor: colors.surface },
 
 
   profileMessage:{fontSize:10,color:colors.primary,marginTop:8},
@@ -332,7 +314,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   statusOff:{backgroundColor:colors.tertiary},
   statusText:{fontSize:11,color:colors.onSurfaceVariant},
   permissionAction:{marginTop:12},
-  secondaryText:{fontSize:11,fontWeight:'700',color:colors.onSecondaryContainer},
   message:{flexDirection:'row',alignItems:'flex-start',gap:7,padding:11,marginTop:9,borderRadius:13,backgroundColor:colors.secondaryContainer},
   messageText:{flex:1,fontSize:11,color:colors.onSecondaryContainer,lineHeight:16},
   settingsAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -341,9 +322,5 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
 
 
   dialogMessage: { ...materialStyles.body, color: colors.onSurfaceVariant },
-  photoPicker:{alignItems:'center',marginBottom:6},
-  photoPreview:{width:84,height:84,borderRadius:42},
-  photoPlaceholder:{width:84,height:84,borderRadius:42,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
-  photoHint:{flexDirection:'row',alignItems:'center',gap:6,marginTop:8},
   backupAction:{flexDirection:'row',alignItems:'center',gap:11,paddingVertical:12,borderBottomWidth:1,borderBottomColor:colors.outlineVariant},
 });

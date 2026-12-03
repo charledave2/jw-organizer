@@ -8,6 +8,7 @@ import { materialType, useAppTheme } from './theme';
 
 const railWidth = 88;
 const drawerWidth = 256;
+export const floatingNavigationTopGap = 8;
 type NavigationLayout = 'bar' | 'rail' | 'drawer';
 type Destination = { name: string; label: string; icon: SymbolName };
 
@@ -109,10 +110,6 @@ export function OrganizerNavigation({ state, emitter, navigateToTab, insets, lay
           <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
           {renderDestination(settings)}
         </ScrollView>
-        <View style={[styles.drawerFooter, { borderColor: colors.outlineVariant }]}>
-          <MaterialSymbol name="lock" size={16} color={colors.onSurfaceVariant} />
-          <Text style={[styles.footerText, { color: colors.onSurfaceVariant }]}>Saved on this device</Text>
-        </View>
       </View>
     );
   }
@@ -129,8 +126,16 @@ export function OrganizerNavigation({ state, emitter, navigateToTab, insets, lay
 
   if (keyboardVisible) return null;
   return (
-    <View style={[styles.bar, { backgroundColor: colors.surfaceContainer, paddingBottom: 12 + insets.bottom }]}>
-      {[...homeDestinations, settings].map(renderDestination)}
+    <View style={[styles.barDock, {
+      backgroundColor: colors.background,
+      paddingLeft: Math.max(14, insets.left + 8),
+      paddingRight: Math.max(14, insets.right + 8),
+      paddingBottom: Math.max(12, insets.bottom + 6),
+    }]}>
+      <View accessibilityRole="tablist" accessibilityLabel="Main navigation"
+        style={[styles.bar, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.outlineVariant }]}>
+        {[...homeDestinations, settings].map(renderDestination)}
+      </View>
     </View>
   );
 }
@@ -145,11 +150,16 @@ const styles = StyleSheet.create({
   divider: { height: 1, marginHorizontal: 16, marginVertical: 12 },
   drawerItem: { minHeight: 52, borderRadius: 28, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
   drawerLabel: { ...materialType.labelLarge, flexShrink: 1 },
-  drawerFooter: { minHeight: 56, paddingHorizontal: 24, borderTopWidth: 1, gap: 8, flexDirection: 'row', alignItems: 'center' },
-  footerText: { ...materialType.bodySmall },
   rail: { width: railWidth },
   railContent: { paddingHorizontal: 6, paddingVertical: 16, gap: 8 },
-  bar: { flexDirection: 'row', paddingTop: 12, paddingHorizontal: 4 },
+  barDock: { alignItems: 'center', paddingTop: floatingNavigationTopGap },
+  bar: {
+    flexDirection: 'row', width: '100%', maxWidth: 520,
+    paddingVertical: 4, paddingHorizontal: 4,
+    borderRadius: 28, borderWidth: 1,
+    elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18, shadowRadius: 8,
+  },
   barItem: { flex: 1, minWidth: 0 },
   stackedItem: { minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16 },
   barIndicator: { width: '94%', maxWidth: 64, height: 32, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
