@@ -5,13 +5,14 @@ import { MaterialActionPage } from '../ui/MaterialActionPage';
 import { MaterialButton } from '../ui/MaterialButton';
 import { SecondaryBackButton } from '../ui/SecondaryBackButton';
 import { MaterialSymbol } from '../ui/MaterialSymbol';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useNavigationLayout } from '../ui/OrganizerNavigation';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getAppSetting, getReminders, Reminder, removeReminder, saveReminder, setReminderCompleted, setReminderNotificationId } from '../data/database';
 import { cancelReminderNotification, requestReminderPermission, scheduleReminderNotification } from '../data/notifications';
 import { FilterRow, SearchInput } from '../ui/SearchFilters';
 import { DateField, DateTimeFieldRow, TimeField } from '../ui/DateTimeFields';
-import { materialType, materialStyles, ThemeColors, useAppTheme } from '../ui/theme';
+import { materialType, materialStyles, pageMaxWidth, ThemeColors, useAppTheme } from '../ui/theme';
 import { plainText, RichTextEditor, RichTextPreview } from '../ui/RichTextEditor';
 
 type Category = Reminder['category'];
@@ -27,6 +28,9 @@ const dateLabel = (item: Pick<Reminder, 'reminder_date' | 'reminder_time'>) => {
 export default function RemindersScreen() {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
+  const { contentWidth } = useNavigationLayout();
+  const { fontScale } = useWindowDimensions();
+  const filterColumns = Math.min(contentWidth, pageMaxWidth) >= 374 * Math.max(1, fontScale) ? 4 : 2;
   const [items, setItems] = useState<Reminder[]>([]);
   const [visible, setVisible] = useState(false);
   const [editing, setEditing] = useState<Reminder | null>(null);
@@ -45,6 +49,7 @@ export default function RemindersScreen() {
     const matchesFilter = filter === 'all' || (filter === 'completed' ? Boolean(item.completed) : filter === 'overdue' ? overdue : !item.completed && !overdue);
     return matchesQuery && matchesFilter;
   }), [items, query, filter]);
+  const activeCount = items.filter((item) => !item.completed && dateTime(item).getTime() >= Date.now()).length;
 
   const openNew = () => { setEditing(null); setForm(blank()); setError(''); setVisible(true); };
   const openEdit = (item: Reminder) => { setEditing(item); setForm({ title: item.title, reminder_date: item.reminder_date, reminder_time: item.reminder_time, category: item.category, details: item.details }); setError(''); setVisible(true); };
@@ -92,17 +97,25 @@ export default function RemindersScreen() {
 
   return <SafeAreaView style={styles.safe} edges={['top']}>
     <MaterialActionPage actionLabel="Add reminder" onAction={openNew} contentStyle={styles.content}>
-      <View style={styles.header}><SecondaryBackButton /><View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.heading}>Reminders</Text><Text style={styles.subtitle}>Local alerts for important tasks.</Text></View></View>
+      <View style={styles.header}><SecondaryBackButton /><View style={styles.headerBody}>
+        <Text accessibilityRole="header" style={styles.heading}>Reminders</Text>
+        <Text style={styles.subtitle}>Local alerts for important tasks.</Text>
+      </View></View>
       <SearchInput value={query} onChangeText={setQuery} placeholder="Search reminders" />
-      <FilterRow options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'overdue', label: 'Overdue' }, { value: 'completed', label: 'Completed' }, { value: 'all', label: 'All' }]} value={filter} onChange={setFilter} />
+      <FilterRow columns={filterColumns} options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'overdue', label: 'Overdue' }, { value: 'completed', label: 'Completed' }, { value: 'all', label: 'All' }]} value={filter} onChange={setFilter} />
       {feedback ? <Pressable onPress={() => setFeedback('')} style={styles.notice}><MaterialSymbol name="check_circle" size={17} color={colors.primary} /><Text style={styles.noticeText}>{feedback}</Text><MaterialSymbol name="close" size={16} color={colors.onSurfaceVariant} /></Pressable> : null}
-      <View style={styles.summary}><View style={styles.summaryIcon}><MaterialSymbol name="notifications" size={20} color={colors.primary} /></View><View><Text style={styles.summaryNumber}>{items.filter((item) => !item.completed && dateTime(item).getTime() >= Date.now()).length}</Text><Text style={styles.meta}>active reminders</Text></View></View>
+      <View style={styles.summary}>
+        <View style={styles.summaryIcon}><MaterialSymbol name="notifications" size={20} color={colors.primary} /></View>
+        <Text style={styles.summaryLabel}>{activeCount} active {activeCount === 1 ? 'reminder' : 'reminders'}</Text>
+      </View>
       <Text style={styles.section}>{filter === 'upcoming' ? 'Upcoming reminders' : filter === 'overdue' ? 'Overdue reminders' : filter === 'completed' ? 'Completed' : 'All reminders'}</Text>
       {filtered.length ? filtered.map((item) => {
         const overdue = !item.completed && dateTime(item).getTime() < Date.now();
         return <View key={item.id} style={styles.card}>
-          <Pressable accessibilityRole="checkbox" aria-checked={Boolean(item.completed)} accessibilityLabel={item.completed ? 'Mark as upcoming' : 'Mark as completed'} onPress={() => toggleCompleted(item)} style={[styles.check, Boolean(item.completed) && styles.checked]}><MaterialSymbol name={item.completed ? 'check' : 'radio_button_unchecked'} size={19} color={item.completed ? colors.onPrimary : colors.primary} /></Pressable>
-          <Pressable onPress={() => openEdit(item)} style={styles.cardBody}><Text style={[styles.cardTitle, item.completed ? styles.strike : null]}>{item.title}</Text><Text style={[styles.date, overdue && styles.overdue]}>{dateLabel(item)}</Text><Text style={styles.meta}>{item.category}{item.notification_id ? ' · Alert scheduled' : ' · No alert'}</Text>{item.details ? <RichTextPreview value={item.details} style={styles.details} numberOfLines={2}/> : null}</Pressable>
+          <View style={styles.cardRow}>
+            <Pressable accessibilityRole="checkbox" aria-checked={Boolean(item.completed)} accessibilityLabel={item.completed ? 'Mark as upcoming' : 'Mark as completed'} onPress={() => toggleCompleted(item)} style={[styles.check, Boolean(item.completed) && styles.checked]}><MaterialSymbol name={item.completed ? 'check' : 'radio_button_unchecked'} size={19} color={item.completed ? colors.onPrimary : colors.primary} /></Pressable>
+            <Pressable onPress={() => openEdit(item)} style={styles.cardBody}><Text style={[styles.cardTitle, item.completed ? styles.strike : null]}>{item.title}</Text><Text style={[styles.date, overdue && styles.overdue]}>{dateLabel(item)}</Text><Text style={styles.meta}>{item.category}{item.notification_id ? ' · Alert scheduled' : ' · No alert'}</Text>{item.details ? <RichTextPreview value={item.details} style={styles.details} numberOfLines={2}/> : null}</Pressable>
+          </View>
           <View style={styles.actions}><MaterialIconButton label="Edit reminder" icon="edit" onPress={() => openEdit(item)} /><MaterialIconButton label="Delete reminder" icon="delete" onPress={() => remove(item)} /></View>
         </View>;
       }) : <View style={styles.empty}><Text style={styles.emptyTitle}>{query ? 'No matches' : 'No reminders yet'}</Text><Text style={styles.meta}>{query ? 'Try another search or filter.' : 'Tap Add reminder to get started.'}</Text></View>}
@@ -138,27 +151,29 @@ export default function RemindersScreen() {
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safe:{flex:1,backgroundColor:colors.background},
   content: materialStyles.page,
-  header: materialStyles.pageHeader,
+  header: { ...materialStyles.pageHeader, alignItems: 'flex-start' },
+  headerBody: { flex: 1, minWidth: 0, paddingTop: 4 },
   heading: { ...materialStyles.headline, color: colors.onSurface },
   subtitle: { ...materialStyles.body, color: colors.onSurfaceVariant, marginTop: 4 },
-  summary:{marginTop:13,padding:12,flexDirection:'row',alignItems:'center',gap:11,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  summary:{marginTop:4,padding:12,flexDirection:'row',alignItems:'center',gap:11,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
   summaryIcon:{width:39,height:39,borderRadius:13,backgroundColor:colors.secondaryContainer,alignItems:'center',justifyContent:'center'},
-  summaryNumber:{fontSize:18,fontWeight:'700',color:colors.onSurface},
+  summaryLabel:{ ...materialType.titleMedium, flex:1, color:colors.onSurface },
   meta:{ ...materialType.bodySmall, color:colors.onSurfaceVariant,marginTop:3 },
-  section:{fontSize:15,fontWeight:'700',color:colors.onSurface,marginTop:23,marginBottom:10},
+  section:{ ...materialType.titleMedium, color:colors.onSurface,marginTop:18,marginBottom:8},
   notice:{flexDirection:'row',alignItems:'center',gap:7,padding:11,marginTop:10,borderRadius:13,backgroundColor:colors.secondaryContainer},
   noticeText:{flex:1,fontSize:11,color:colors.onSecondaryContainer,lineHeight:16},
-  card:{flexDirection:'row',alignItems:'center',gap:8,padding:10,marginBottom:8,borderRadius:16,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  card:{paddingHorizontal:10,paddingTop:10,marginBottom:8,borderRadius:16,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  cardRow:{flexDirection:'row',alignItems:'flex-start',gap:10},
   check:{width:48,height:48,borderRadius:24,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},
   checked:{backgroundColor:colors.primary},
-  cardBody:{flex:1},
+  cardBody:{flex:1,minWidth:0,paddingTop:2},
   cardTitle:{ ...materialType.titleMedium, color:colors.onSurface },
   strike:{textDecorationLine:'line-through',color:colors.onSurfaceVariant},
   date:{fontSize:11,fontWeight:'700',color:colors.primary,marginTop:5},
   overdue:{color:colors.error},
   details:{fontSize:11,color:colors.onSurfaceVariant,marginTop:6,lineHeight:16},
-  actions:{gap:4},
-  empty:{marginTop:3,padding:21,alignItems:'center',gap:7,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  actions:{flexDirection:'row',justifyContent:'flex-end',gap:4},
+  empty:{padding:21,alignItems:'center',gap:7,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
   emptyTitle:{ ...materialType.titleMedium, color:colors.onSurface },
 
 

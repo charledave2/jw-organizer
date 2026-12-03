@@ -21,17 +21,31 @@ export function SearchInput({ value, onChangeText, placeholder = 'Search…' }: 
   </View>;
 }
 
-export function FilterRow<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (value: T) => void }) {
+export function FilterRow<T extends string>({ options, value, onChange, columns }: {
+  options: { value: T; label: string }[]; value: T; onChange: (value: T) => void; columns?: 2 | 4;
+}) {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
+  const renderOption = (option: (typeof options)[number]) => {
+    const selected = value === option.value;
+    return <Pressable key={option.value} accessibilityRole="button" accessibilityLabel={option.label}
+      aria-selected={selected} onPress={() => onChange(option.value)}
+      style={[styles.filter, columns && styles.gridFilter, selected && styles.filterActive]}>
+      {selected && !columns && <MaterialSymbol name="check" size={16} color={colors.onSecondaryContainer} />}
+      <Text style={[styles.filterText, columns && styles.gridLabel, selected && styles.filterTextActive]}>{option.label}</Text>
+    </Pressable>;
+  };
+  if (columns) {
+    return <View style={styles.filters}>
+      {Array.from({ length: Math.ceil(options.length / columns) }, (_, row) => (
+        <View key={row} style={styles.filterGridRow}>
+          {options.slice(row * columns, (row + 1) * columns).map(renderOption)}
+        </View>
+      ))}
+    </View>;
+  }
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-    {options.map((option) => {
-      const selected = value === option.value;
-      return <Pressable key={option.value} accessibilityRole="button" aria-selected={selected} onPress={() => onChange(option.value)} style={[styles.filter, selected && styles.filterActive]}>
-        {selected && <MaterialSymbol name="check" size={16} color={colors.onSecondaryContainer} />}
-        <Text style={[styles.filterText, selected && styles.filterTextActive]}>{option.label}</Text>
-      </Pressable>;
-    })}
+    {options.map(renderOption)}
   </ScrollView>;
 }
 
@@ -43,6 +57,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   hintText: { ...materialType.bodyLarge, color: colors.onSurfaceVariant },
   clear: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
   filters: { gap: 8, paddingTop: 12, paddingBottom: 10 },
+  filterGridRow: { flexDirection: 'row', gap: 8 },
+  gridFilter: { flex: 1, paddingHorizontal: 4, paddingVertical: 4 },
+  gridLabel: { flexShrink: 1, textAlign: 'center' },
   filter: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: colors.outline },
   filterActive: { backgroundColor: colors.secondaryContainer, borderColor: colors.secondaryContainer },
   filterText: { ...materialType.labelLarge, color: colors.onSurfaceVariant },

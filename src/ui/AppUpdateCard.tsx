@@ -3,128 +3,170 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { MaterialOverlay } from './MaterialOverlay';
 import { MaterialButton } from './MaterialButton';
-import { MaterialSymbol } from './MaterialSymbol';
 import { LinearProgress } from './MaterialProgress';
-import Constants from 'expo-constants';
 import * as Application from 'expo-application';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
+import { getOfficialUpdate, latestReleaseApi, OfficialUpdate } from '../data/officialUpdates';
 import { ThemeColors, useAppTheme } from './theme';
 
-const releasesApi = 'https://api.github.com/repos/charledave2/jw-organizer/releases?per_page=100';
-const workspaceTestBuild = Constants.expoConfig?.extra?.workspaceTestBuild === true;
 const packageName = 'com.charledave.jworganizer';
-type Release = { tag_name: string; name: string; body?: string; assets: { name: string; browser_download_url: string }[] };
-type Update = Release & { buildNumber: number; apkUrl: string };
+const checkInterval = 15 * 60 * 1000;
+const resumeCheckInterval = 60 * 1000;
 
-function getInstalledBuild() {
-  const values = [
-    Application.nativeBuildVersion,
-    Constants.nativeBuildVersion,
-    Constants.expoConfig?.android?.versionCode?.toString(),
-  ];
-  const builds = values.map((value) => Number.parseInt(value ?? '', 10)).filter((value) => Number.isFinite(value) && value > 0);
-  return builds.length ? Math.max(...builds) : 1;
+type UpdateState =
+  | { update: OfficialUpdate; phase: 'downloading'; progress?: number }
+  | { update: OfficialUpdate; phase: 'ready'; uri: string }
+  | { update: OfficialUpdate; phase: 'error' };
+
+async function isCompleteFile(uri: string, size: number) {
+  const file = await FileSystem.getInfoAsync(uri);
+  return file.exists && !file.isDirectory && file.size === size;
 }
 
-async function findUpdate(installedBuild: number): Promise<Update | null> {
-  if (Platform.OS !== 'android' || workspaceTestBuild) return null;
-  const response = await fetch(releasesApi, { headers: { Accept: 'application/vnd.github+json' } });
-  if (!response.ok) throw new Error(`Update check failed (${response.status})`);
-  const releases = await response.json() as Release[];
-  const candidates = releases.flatMap((release) => {
-    const match = release.tag_name.match(/^build-(\d+)$/);
-    return match ? [{ release, buildNumber: Number(match[1]) }] : [];
-  }).sort((a, b) => b.buildNumber - a.buildNumber);
-  const latest = candidates[0];
-  if (!latest || latest.buildNumber <= installedBuild) return null;
-  const apk = latest.release.assets.find((asset) => asset.name.toLowerCase().endsWith('.apk'));
-  return apk ? { ...latest.release, buildNumber: latest.buildNumber, apkUrl: apk.browser_download_url } : null;
+async function clearInstalledDownloads(installedBuild: number) {
+  const directory = FileSystem.cacheDirectory;
+  if (!directory) return;
+  const filenames = await FileSystem.readDirectoryAsync(directory);
+  await Promise.all(filenames.map(async (filename) => {
+    const build = Number(/^jw-organizer-official-(\d+)\.apk(?:\.partial)?$/.exec(filename)?.[1]);
+    if (build <= installedBuild) await FileSystem.deleteAsync(`${directory}${filename}`, { idempotent: true });
+  }));
+}
+
+async function downloadUpdate(update: OfficialUpdate, onProgress: (value?: number) => void) {
+  if (!FileSystem.cacheDirectory) throw new Error('Cache directory is unavailable');
+  const destination = `${FileSystem.cacheDirectory}jw-organizer-official-${update.build}.apk`;
+  if (await isCompleteFile(destination, update.size)) return destination;
+
+  const temporary = `${destination}.partial`;
+  await FileSystem.deleteAsync(temporary, { idempotent: true });
+  try {
+    const task = FileSystem.createDownloadResumable(update.apkUrl, temporary, {}, ({ totalBytesWritten }) => {
+      onProgress(Math.min(100, Math.round((totalBytesWritten / update.size) * 100)));
+    });
+    const result = await task.downloadAsync();
+    if (!result || result.status !== 200 || !(await isCompleteFile(temporary, update.size))) {
+      throw new Error('Incomplete APK download');
+    }
+    await FileSystem.deleteAsync(destination, { idempotent: true });
+    await FileSystem.moveAsync({ from: temporary, to: destination });
+    return destination;
+  } catch (error) {
+    await FileSystem.deleteAsync(temporary, { idempotent: true }).catch(() => {});
+    throw error;
+  }
 }
 
 export function AppUpdateManager() {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
-  const installedBuild = getInstalledBuild();
-  const [update, setUpdate] = useState<Update | null>(null);
+  const installedBuild = Number(Application.nativeBuildVersion);
+  const enabled = Platform.OS === 'android' && Application.applicationId === packageName &&
+    Number.isSafeInteger(installedBuild) && installedBuild > 0;
+  const [state, setState] = useState<UpdateState | null>(null);
   const [visible, setVisible] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<number>();
-  const [message, setMessage] = useState('');
-  const [downloadedUri, setDownloadedUri] = useState('');
-  const backgrounded = useRef(false);
-  const check = useCallback(async () => {
-    setChecking(true);
-    try {
-      const latest = await findUpdate(installedBuild);
-      setUpdate(latest);
-      if (latest) { setMessage('A new version is available. Update now, or choose Later to postpone until you reopen the app.'); setVisible(true); }
-      else { setMessage(''); setVisible(false); }
-    } catch { setMessage('Could not check for updates. The app will try again when opened.'); }
-    finally { setChecking(false); }
-  }, [installedBuild]);
-  useEffect(() => {
-    void check();
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') { backgrounded.current = true; return; }
-      if (backgrounded.current) { backgrounded.current = false; void check(); }
-    });
-    return () => subscription.remove();
-  }, [check]);
+  const [installing, setInstalling] = useState(false);
+  const [installMessage, setInstallMessage] = useState('');
+  const checking = useRef(false);
+  const lastCheck = useRef(0);
+  const deferredBuild = useRef(0);
 
-  const install = async (uri: string) => {
+  const check = useCallback(async (force = false) => {
+    if (!enabled || checking.current || AppState.currentState === 'background' ||
+      (!force && Date.now() - lastCheck.current < resumeCheckInterval)) return;
+    checking.current = true;
+    lastCheck.current = Date.now();
     try {
-      const contentUri = await FileSystem.getContentUriAsync(uri);
-      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', { data: contentUri, type: 'application/vnd.android.package-archive', flags: 1 });
-      setMessage('Confirm the update in the Android installer.');
+      const response = await fetch(latestReleaseApi, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!response.ok) return;
+      const update = getOfficialUpdate(await response.json(), installedBuild);
+      if (!update) {
+        setState(null);
+        setVisible(false);
+        return;
+      }
+      if (update.build <= deferredBuild.current) return;
+
+      setInstallMessage('');
+      setState({ update, phase: 'downloading' });
+      setVisible(true);
+      try {
+        const uri = await downloadUpdate(update, (progress) => setState({ update, phase: 'downloading', progress }));
+        setState({ update, phase: 'ready', uri });
+      } catch {
+        setState({ update, phase: 'error' });
+      }
     } catch {
-      setMessage('Allow JW Organizer to install unknown apps in Android settings, then return and try again.');
-      try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.MANAGE_UNKNOWN_APP_SOURCES, { data: `package:${packageName}` }); } catch { /* Per-app settings may be unavailable on some devices. */ }
+      // The next foreground check can retry after GitHub or the network recovers.
+    } finally {
+      checking.current = false;
+    }
+  }, [enabled, installedBuild]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    void clearInstalledDownloads(installedBuild).catch(() => {});
+    void check();
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void check();
+    });
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void check(); }, checkInterval);
+    return () => { subscription.remove(); clearInterval(timer); };
+  }, [check, enabled, installedBuild]);
+
+  const install = async () => {
+    if (state?.phase !== 'ready' || installing) return;
+    setInstalling(true);
+    setInstallMessage('');
+    try {
+      if (!(await isCompleteFile(state.uri, state.update.size))) {
+        setState({ update: state.update, phase: 'error' });
+        return;
+      }
+      const contentUri = await FileSystem.getContentUriAsync(state.uri);
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri, type: 'application/vnd.android.package-archive', flags: 1,
+      });
+    } catch {
+      setInstallMessage('Allow JW Organizer to install apps in Android settings, then tap Install update again.');
+      try {
+        await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.MANAGE_UNKNOWN_APP_SOURCES, { data: `package:${packageName}` });
+      } catch { /* This Android version may not offer per-app settings. */ }
+    } finally {
+      setInstalling(false);
     }
   };
-  const download = async () => {
-    if (!update) return;
-    if (downloadedUri) { await install(downloadedUri); return; }
-    if (!FileSystem.cacheDirectory) { setMessage('A temporary download location is unavailable.'); return; }
-    setDownloading(true); setProgress(undefined); setMessage('Downloading update…');
-    const destination = `${FileSystem.cacheDirectory}jw-organizer-${update.tag_name}.apk`;
-    try {
-      await FileSystem.deleteAsync(destination, { idempotent: true });
-      const task = FileSystem.createDownloadResumable(update.apkUrl, destination, {}, (event) => { if (event.totalBytesExpectedToWrite > 0) setProgress(Math.round(event.totalBytesWritten / event.totalBytesExpectedToWrite * 100)); });
-      const result = await task.downloadAsync();
-      if (!result || result.status < 200 || result.status >= 300) throw new Error('APK download failed');
-      setDownloadedUri(result.uri); setMessage('Download complete. Confirm the update in Android installer.'); await install(result.uri);
-    } catch { setMessage('The update could not be downloaded. Check your connection and try again.'); }
-    finally { setDownloading(false); }
+
+  const later = () => {
+    if (state) deferredBuild.current = state.update.build;
+    setVisible(false);
   };
-  const later = () => setVisible(false);
+  if (!state) return null;
+
+  const { update, phase } = state;
+  const message = phase === 'downloading'
+    ? (state.progress === undefined ? 'Downloading the official update…' : `Downloading the official update… ${state.progress}%`)
+    : phase === 'error' ? 'The update could not be downloaded. Check your connection and try again.'
+      : installMessage || 'The official update is ready. Android will ask you to confirm installation.';
+
   return <MaterialOverlay visible={visible} variant="dialog" icon="cloud_download" title="JW Organizer update"
-    subtitle={update?.name || (update ? `Feature build ${update.buildNumber}` : undefined)}
-    onClose={later} actions={<>
+    subtitle={update.name || `Build ${update.build}`} onClose={later}
+    actions={<>
       <MaterialButton label="Later" variant="text" onPress={later} />
-      <MaterialButton label={downloading ? 'Downloading…' : downloadedUri ? 'Install update' : 'Update now'}
-        icon={downloadedUri ? 'download' : 'download_for_offline'} onPress={download}
-        disabled={checking || downloading || !update} />
+      {phase === 'ready' && <MaterialButton label="Install update" onPress={install} disabled={installing} />}
+      {phase === 'error' && <MaterialButton label="Retry download" onPress={() => check(true)} />}
     </>}>
-    {!!update?.body?.trim() && <Text style={styles.notes}>{update.body.trim()}</Text>}
-    <Text style={styles.message}>{checking ? 'Checking for updates…' : downloading ?
-      (progress === undefined ? 'Downloading update…' : `Downloading update… ${progress}%`) : message}</Text>
-    {(checking || downloading) && <View style={styles.progress}>
-      <LinearProgress label={downloading ? 'Update download' : 'Checking for updates'} value={downloading ? progress : undefined} />
+    {!!update.notes?.trim() && <Text style={styles.notes}>{update.notes.trim()}</Text>}
+    <Text style={styles.message}>{message}</Text>
+    {phase === 'downloading' && <View style={styles.progress}>
+      <LinearProgress label="Downloading update" value={state.progress} />
     </View>}
   </MaterialOverlay>;
-}
-
-export function AppUpdateCard() {
-  const { colors } = useAppTheme();
-  const styles = createStyles(colors);
-  const build = getInstalledBuild();
-  return <View style={styles.card}><View style={styles.cardIcon}><MaterialSymbol name="cloud_download" size={19} color={colors.primary}/></View><View style={{ flex: 1 }}><Text style={styles.cardTitle}>Automatic app updates</Text><Text style={styles.cardMessage}>{workspaceTestBuild ? 'Install test updates directly from the GitHub test release.' : 'New releases are checked when the app opens or returns to the foreground. Updates appear in a popup and download inside the app.'}</Text><Text style={styles.cardMeta}>Installed build: {build}</Text></View></View>;
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   notes: { fontSize: 14, lineHeight: 20, color: colors.onSurfaceVariant },
   message: { fontSize: 14, lineHeight: 20, color: colors.onSurfaceVariant, marginTop: 8 },
   progress: { marginTop: 12, marginBottom: 4 },
-  card:{padding:14,borderRadius:18,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface,flexDirection:'row',alignItems:'flex-start',gap:11},cardIcon:{width:39,height:39,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondaryContainer},cardTitle:{fontSize:13,fontWeight:'700',color:colors.onSurface},cardMessage:{fontSize:11,lineHeight:16,color:colors.onSurfaceVariant,marginTop:5},cardMeta:{fontSize:10,color:colors.onSurfaceVariant,marginTop:7} });
+});

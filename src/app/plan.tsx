@@ -51,7 +51,8 @@ export default function PersonalScreen() {
         onChangeMonth={setVisibleMonth} markedDates={new Set(sectionItems.map((item) => item.plan_date))} showToday />
     </View>
     <View style={styles.dateHeader}><View><Text style={styles.dateTitle}>{dateLabel(selectedDate)}</Text><Text style={styles.meta}>{selectedItems.length ? `${selectedItems.length} item(s)` : section === 'Personal study' && studyDays.includes(new Date(`${selectedDate}T00:00:00`).getDay()) ? 'Personal study day' : 'Nothing scheduled yet'}</Text></View></View>
-    <SearchInput value={query} onChangeText={setQuery} placeholder={section === 'Bible reading plan' ? 'Search reading plan' : 'Search personal study'} />
+    <View style={styles.search}><SearchInput value={query} onChangeText={setQuery}
+      placeholder={section === 'Bible reading plan' ? 'Search reading plan' : 'Search personal study'} /></View>
     {selectedItems.length ? selectedItems.map(itemCard) : <View style={styles.empty}><Text style={styles.emptyTitle}>{query ? 'No matches' : 'Nothing recorded yet'}</Text><Text style={styles.meta}>{query ? 'Try another search.' : 'Tap Add plan to schedule something for this day.'}</Text></View>}
   </MaterialActionPage>
     <MaterialOverlay visible={visible} onClose={() => setVisible(false)}
@@ -102,7 +103,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   itemTitle:{ ...materialType.titleMedium, color:colors.onSurface },
   strike:{textDecorationLine:'line-through',color:colors.onSurfaceVariant},
   note:{fontSize:10,color:colors.onSurfaceVariant,marginTop:4},
-  empty:{padding:20,marginTop:2,alignItems:'center',gap:7,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
+  search: { marginBottom: 12 },
+  empty:{padding:20,alignItems:'center',gap:7,borderRadius:17,borderWidth:1,borderColor:colors.outlineVariant,backgroundColor:colors.surface},
   emptyTitle:{ ...materialType.titleMedium, color:colors.onSurface },
 
 

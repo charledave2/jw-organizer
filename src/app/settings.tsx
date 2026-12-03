@@ -1,5 +1,5 @@
 import { AppText as Text } from '../ui/AppText';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { MaterialOverlay } from '../ui/MaterialOverlay';
 import { MaterialButton } from '../ui/MaterialButton';
 import { MaterialSegments, MaterialSwitch } from '../ui/MaterialSelection';
@@ -38,6 +38,7 @@ export default function SettingsScreen() {
   const [permission, setPermission] = useState<Notifications.PermissionResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [notificationToast, setNotificationToast] = useState('');
   const { profile, ready: profileReady, setProfile, refreshProfile } = useProfile();
   const [profileMessage, setProfileMessage] = useState('');
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
@@ -51,17 +52,26 @@ export default function SettingsScreen() {
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const refresh = useCallback(async () => {
-    const value = await getAppSetting('reminder_notifications_enabled', '1');
-    setEnabled(value === '1');
-    setPermission(await Notifications.getPermissionsAsync());
+    const [value, currentPermission] = await Promise.all([
+      getAppSetting('reminder_notifications_enabled', '1'),
+      Notifications.getPermissionsAsync(),
+    ]);
+    setEnabled(value === '1' && (Platform.OS === 'web' || currentPermission.granted));
+    setPermission(currentPermission);
     setLastBackupExport(await getAppSetting(lastBackupExportKey));
     setBiometricEnabled((await getAppSetting('biometric_enabled', '0')) === '1');
     setBiometricAvailable(await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync());
   }, []);
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
+  useEffect(() => {
+    if (!notificationToast) return;
+    const timeout = setTimeout(() => setNotificationToast(''), 3200);
+    return () => clearTimeout(timeout);
+  }, [notificationToast]);
 
   const changeNotifications = async (next: boolean) => {
-    setBusy(true); setMessage('');
+    setBusy(true);
+    setNotificationToast('');
     try {
       if (next) {
         const response = await refreshScheduledReminders(true, true);
@@ -69,25 +79,25 @@ export default function SettingsScreen() {
         if (!response.granted) {
           setEnabled(false);
           await setAppSetting('reminder_notifications_enabled', '0');
-          setMessage(response.canAskAgain ? 'Notification permission is not enabled yet. You can try again.' : 'Permission is blocked. Open system settings to allow notifications.');
+          setNotificationToast(response.canAskAgain ? 'Allow notification permission to turn on reminders.' : 'Allow notifications in Android settings first.');
         } else {
           setEnabled(true);
           await setAppSetting('reminder_notifications_enabled', '1');
-          setMessage('Notifications are enabled and scheduled alerts have been restored.');
+          setNotificationToast('Reminder notifications on.');
         }
       } else {
         await setAppSetting('reminder_notifications_enabled', '0');
         await refreshScheduledReminders(false);
         setEnabled(false);
         setPermission(await Notifications.getPermissionsAsync());
-        setMessage('All scheduled alerts are off. Reminders remain saved on this device.');
+        setNotificationToast('Reminder notifications off.');
       }
     } catch {
-      setMessage('The notification setting could not be changed. Try again.');
+      setNotificationToast('Could not change reminder notifications. Try again.');
       await refresh();
     } finally { setBusy(false); }
   };
-  const openSystemSettings = async () => { try { await Linking.openSettings(); } catch { setMessage('System settings could not be opened on this device.'); } };
+  const openSystemSettings = async () => { try { await Linking.openSettings(); } catch { setNotificationToast('Could not open Android settings.'); } };
   const openBatterySettings = async () => {
     if (Platform.OS !== 'android') { setBatteryInfoOpen(true); return; }
     try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.IGNORE_BATTERY_OPTIMIZATION_SETTINGS); }
@@ -228,9 +238,8 @@ export default function SettingsScreen() {
     <Text style={styles.section}>Notifications</Text>
     <View style={styles.card}>
       <View style={styles.row}><View style={styles.iconBox}><MaterialSymbol name="notifications" size={19} color={colors.primary} /></View><View style={styles.rowBody}><Text style={styles.title}>Reminder notifications</Text></View><MaterialSwitch label="Reminder notifications" value={enabled} onChange={changeNotifications} disabled={busy} /></View>
-      <View style={styles.divider} />
-      <View style={styles.statusRow}><View style={[styles.statusDot, permission?.granted ? styles.statusOn : styles.statusOff]} /><Text style={styles.statusText}>{permission?.granted ? 'Allowed in Android' : permission?.canAskAgain === false ? 'Blocked in Android' : 'Not enabled in Android'}</Text></View>
-      {permission?.granted ? null : <View style={styles.permissionAction}><MaterialButton label="Open permission settings" icon="settings" variant="tonal" onPress={openSystemSettings} /></View>}
+      {Platform.OS === 'android' && permission && !permission.granted && !permission.canAskAgain &&
+        <View style={styles.permissionAction}><MaterialButton label="Open permission settings" icon="settings" variant="tonal" onPress={openSystemSettings} /></View>}
     </View>
 
     <Text style={styles.section}>Reminder troubleshooting</Text>
@@ -260,6 +269,9 @@ export default function SettingsScreen() {
       <Text style={styles.meta}>Version {appVersion ?? 'unavailable'}{appBuild ? ` · Build ${appBuild}` : ''}</Text>
     </View>
   </ScrollView>
+  {!!notificationToast && <View pointerEvents="none" style={styles.toastDock}>
+    <Text role="status" accessibilityLiveRegion="polite" style={styles.toast}>{notificationToast}</Text>
+  </View>}
   {profileEditorOpen && <ProfileEditor profile={profile} onClose={() => setProfileEditorOpen(false)}
     onSave={(next) => {
       setProfile(next);
@@ -308,11 +320,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
 
 
   profileMessage:{fontSize:10,color:colors.primary,marginTop:8},
-  statusRow:{flexDirection:'row',alignItems:'center',gap:8},
-  statusDot:{width:8,height:8,borderRadius:4},
-  statusOn:{backgroundColor:colors.primary},
-  statusOff:{backgroundColor:colors.tertiary},
-  statusText:{fontSize:11,color:colors.onSurfaceVariant},
+  toastDock: { position:'absolute', left:22, right:22, bottom:12, alignItems:'center' },
+  toast: { ...materialType.bodyMedium, maxWidth:480, borderRadius:12, paddingHorizontal:16, paddingVertical:12, backgroundColor:colors.onSurface, color:colors.surface },
   permissionAction:{marginTop:12},
   message:{flexDirection:'row',alignItems:'flex-start',gap:7,padding:11,marginTop:9,borderRadius:13,backgroundColor:colors.secondaryContainer},
   messageText:{flex:1,fontSize:11,color:colors.onSecondaryContainer,lineHeight:16},
