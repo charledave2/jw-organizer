@@ -17,6 +17,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as IntentLauncher from 'expo-intent-launcher';
+import appConfig from '../../app.json';
 import { createLocalBackup, getAppSetting, lastBackupExportKey, restoreLocalBackup, setAppSetting } from '../data/database';
 import { refreshScheduledReminders } from '../data/notifications';
 import { useTracker } from '../state/TrackerContext';
@@ -24,8 +25,8 @@ import { materialType, materialStyles, ThemeColors, useAppTheme } from '../ui/th
 
 type LocalBackup = Awaited<ReturnType<typeof createLocalBackup>> & { profilePhotoBase64?: string };
 
-const appVersion = Platform.OS === 'web' ? Constants.expoConfig?.version :
-  Application.nativeApplicationVersion ?? Constants.expoConfig?.version;
+const appVersion = Platform.OS === 'web' ? appConfig.expo.version :
+  Application.nativeApplicationVersion ?? appConfig.expo.version;
 const appBuild = Platform.OS === 'web' ? undefined :
   Application.nativeBuildVersion ?? Constants.expoConfig?.android?.versionCode;
 
